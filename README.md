@@ -62,9 +62,12 @@ Uploaded files are stored in the browser with everything else and are included i
 
 ## Calculator
 
-The calculator button in the top bar (and **Calculator** on the exam and quiz screens) opens a TI-30XS MultiView simulator, one of the calculators the SOA allows. It docks at the right; drag its title bar to move it. Click its keys, or type digits, `+ - * / ^ ( )`, Enter, Backspace (delete), Esc (clear) and the arrow keys while it has focus. Its memory, history, lists and settings are kept in the browser, like the real one keeps them when switched off.
+The calculator button in the top bar (and **Calculator** on the exam and quiz screens) opens simulators of two calculators the SOA allows; switch between them with the tabs at the top of the panel. It docks at the right; drag its title bar to move it. Click the keys, or type digits, `+ - * / ^ ( )`, Enter, Backspace, Esc (clear) and the arrow keys while it has focus. Each calculator's memory and settings are kept in the browser, like the real ones keep them when switched off.
 
-What it covers, following TI's guidebook: MathPrint and Classic modes, exact answers (fractions, square roots, multiples of π) with the ◂▸ toggle, Float/Fix/Sci/Eng, angle modes and DMS, the PRB, angle, data, stat, table, recall, constant (K) and reset menus, three data lists with formulas, 1-Var and 2-Var statistics with linear regression, and TI's error messages. It is original code that models the calculator's behaviour; it is not TI software, so check anything surprising against your own calculator.
+- **TI-30XS MultiView:** MathPrint and Classic modes, exact answers (fractions, square roots, multiples of π) with the ◂▸ toggle, Float/Fix/Sci/Eng, angle modes and DMS, the PRB, angle, data, stat, table, recall, constant (K) and reset menus, three data lists with formulas, 1-Var and 2-Var statistics with linear regression.
+- **BA II Plus Professional:** chain (Chn) and AOS calculation, TVM with P/Y, C/Y and BGN/END, and the amortization, cash flow (NPV, NFV, payback, discounted payback, IRR, MOD), bond (price, yield, accrued interest, modified duration), depreciation (SL, SYD, DB, DBX), statistics (LIN, Ln, EXP, PWR, 1-V), percent change, interest conversion, date, profit margin, breakeven, memory and format worksheets, plus the 10 memories, memory arithmetic, the constant (K), ANS, ROUND and the Error 1–7 messages. The French depreciation methods (SLF, DBF) aren't included.
+
+Both follow TI's guidebooks and were checked against their worked examples. They are original code that models the calculators' behaviour, not TI software, so check anything surprising against your own calculator.
 
 ## Question file format
 
@@ -127,7 +130,7 @@ For written exams such as ASTAM, a question can have parts instead of choices:
 - `js/db.js`: browser storage (IndexedDB)
 - `js/render.js`: Markdown + LaTeX rendering
 - `js/exams.js`: built-in exam definitions
-- `js/calc/ti30xs.js`, `css/calc.css`: TI-30XS MultiView simulator
+- `js/calc/ti30xs.js`, `js/calc/ba2pro.js`, `css/calc.css`: calculator simulators (TI-30XS MultiView, BA II Plus Professional)
 - `data/`: your question files (git-ignored, except the README and examples)
 - `tools/validate_questions.py`: checks question files before import
 - `CONVERTING.md`: how to turn PDFs into question files

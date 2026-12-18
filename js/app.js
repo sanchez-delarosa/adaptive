@@ -112,7 +112,7 @@
     return html`
       <${Topbar} st=${st} reload=${reload} locked=${inSession} onToggle=${() => setNavOpen(!navOpen)} calcOpen=${calcOpen} onCalc=${toggleCalc} />
       ${calcOpen && html`<${CalcPanel} onClose=${toggleCalc} />`}
-      <div class=${'layout' + (showNav && navOpen ? ' nav-open' : '') + (showNav ? '' : ' no-nav') + (calcOpen ? ' calc-open' : '')}>
+      <div class=${'layout' + (showNav && navOpen ? ' nav-open' : '') + (showNav ? '' : ' no-nav')}>
         ${showNav && html`<${Sidenav} st=${st} current=${parts[0] || ''} onNavigate=${closeOnMobile} />`}
         ${showNav && navOpen && html`<div class="nav-scrim" onClick=${() => setNavOpen(false)}></div>`}
         <div class="layout-content">
@@ -142,7 +142,7 @@
           Adaptive
         </a>
         <div class="spacer"></div>
-        <button class=${'icon-btn calc-btn' + (calcOpen ? ' on' : '')} onClick=${onCalc} title="Calculator (TI-30XS MultiView)" aria-label="Calculator" aria-pressed=${calcOpen}><${Icon} name="calc" size=${20} /></button>
+        <button class=${'icon-btn calc-btn' + (calcOpen ? ' on' : '')} onClick=${onCalc} title="Calculator (TI-30XS MultiView or BA II Plus Professional)" aria-label="Calculator" aria-pressed=${calcOpen}><${Icon} name="calc" size=${20} /></button>
         <label class="exam-picker">
           <${Icon} name="layers" size=${16} />
           <select value=${st.examId} onChange=${switchExam} disabled=${locked} title="Exam">
@@ -509,16 +509,33 @@
   }
 
   // ---- calculator (floating, draggable; keeps its memory between questions) --
-  let calcInstance = null;
+  const CALC_MODELS = {
+    ti30xs: { name: 'TI-30XS MultiView', short: 'TI-30XS', make: () => new App.calc.TI30XS(), reset: (c) => { c.press('reset'); c.press('2'); } },
+    ba2pro: { name: 'BA II Plus Professional', short: 'BA II Plus', make: () => new App.calc.BA2Pro(), reset: (c) => { c.press('reset'); c.press('enter'); } },
+  };
+  const calcInstances = {};
   function CalcPanel({ onClose }) {
     const host = useRef(null), panel = useRef(null);
     const [pos, setPos] = useState(() => { try { return JSON.parse(localStorage.getItem('adaptive.calc.pos')); } catch (e) { return null; } });
+    const [model, setModel] = useState(() => (CALC_MODELS[localStorage.getItem('adaptive.calc.model')] ? localStorage.getItem('adaptive.calc.model') : 'ti30xs'));
+    const calcInstance = calcInstances[model] || (calcInstances[model] = CALC_MODELS[model].make());
     useEffect(() => {
-      if (!calcInstance) calcInstance = new App.calc.TI30XS();
       host.current.appendChild(calcInstance.el);
       calcInstance.focus();
       return () => calcInstance.el.remove();
-    }, []);
+    }, [model]);
+    function pick(m) { localStorage.setItem('adaptive.calc.model', m); setModel(m); }
+    // Docked: a full-height panel on the right that the page makes room for. Windowed: floating and draggable.
+    const [docked, setDocked] = useState(() => localStorage.getItem('adaptive.calc.dock') !== 'window');
+    useEffect(() => {
+      document.body.classList.toggle('calc-docked', docked);
+      return () => document.body.classList.remove('calc-docked');
+    }, [docked]);
+    function toggleDock() {
+      localStorage.setItem('adaptive.calc.dock', docked ? 'window' : 'dock');
+      setDocked(!docked);
+      calcInstance.focus();
+    }
     // Keep the panel on screen when the window shrinks.
     useEffect(() => {
       const fit = () => setPos((p) => p && clampPos(p, panel.current));
@@ -527,7 +544,7 @@
       return () => removeEventListener('resize', fit);
     }, []);
     function startDrag(e) {
-      if (e.target.closest('button') || window.innerWidth <= 600) return;
+      if (docked || e.target.closest('button') || window.innerWidth <= 600) return;
       const r = panel.current.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
       const move = (ev) => setPos(clampPos({ x: ev.clientX - dx, y: ev.clientY - dy }, panel.current));
       const up = () => {
@@ -540,25 +557,30 @@
       e.preventDefault();
     }
     function resetCalc() {
-      if (!confirm('Reset the calculator? This clears its memory, history, lists and settings, like 2nd reset.')) return;
-      calcInstance.press('reset');
-      calcInstance.press('2');
+      if (!confirm(`Reset the ${CALC_MODELS[model].name}? This clears its memory, worksheets and settings, like 2nd reset.`)) return;
+      CALC_MODELS[model].reset(calcInstance);
       calcInstance.focus();
     }
-    const style = pos ? `left:${pos.x}px;top:${pos.y}px;right:auto;bottom:auto` : '';
-    return html`<div class="calc-float" ref=${panel} style=${style} role="dialog" aria-label="Calculator">
+    const style = pos && !docked ? `left:${pos.x}px;top:${pos.y}px;right:auto;bottom:auto` : '';
+    return html`<div class=${'calc-float ' + (docked ? 'docked' : 'windowed')} ref=${panel} style=${style} role="dialog" aria-label=${CALC_MODELS[model].name + ' simulator'}>
       <div class="calc-head" onPointerDown=${startDrag}>
-        <span>TI-30XS MultiView</span><span class="muted">simulator</span>
+        <div class="calc-tabs" role="tablist">
+          ${Object.entries(CALC_MODELS).map(([id, m]) => html`<button role="tab" aria-selected=${id === model} class=${id === model ? 'on' : ''} onClick=${() => pick(id)} title=${m.name}>${m.short}</button>`)}
+        </div>
         <span class="spacer"></span>
         <button onClick=${resetCalc} title="Reset the calculator">Reset</button>
+        <button class="calc-dock-btn" onClick=${toggleDock} title=${docked ? 'Undock: float the calculator in a window you can move' : 'Dock the calculator to the right side'} aria-label=${docked ? 'Undock calculator' : 'Dock calculator'}>
+          ${docked
+            ? html`<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="5" width="9" height="9" rx="1.5" /><path d="M6 2h8v8" /></svg>`
+            : html`<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.5" y="2" width="13" height="12" rx="1.5" /><path d="M10 2v12" /></svg>`}
+        </button>
         <button onClick=${onClose} title="Close" aria-label="Close calculator">✕</button>
       </div>
-      <div ref=${host}></div>
-      <div class="calc-hint">Click the keys, or type: digits, <kbd>+ − * / ^ ( )</kbd>, <kbd>Enter</kbd>, <kbd>Backspace</kbd> delete, <kbd>Esc</kbd> clear, arrows. Memory carries over between questions.</div>
+      <div class="calc-host" ref=${host}></div>
     </div>`;
   }
   function clampPos(p, el) {
-    const w = el ? el.offsetWidth : 304, h = el ? el.offsetHeight : 600;
+    const w = el ? el.offsetWidth : 344, h = el ? el.offsetHeight : 600;
     return { x: Math.max(4, Math.min(p.x, innerWidth - w - 4)), y: Math.max(4, Math.min(p.y, innerHeight - Math.min(h, 120))) };
   }
 

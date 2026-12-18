@@ -910,8 +910,8 @@
     goHome() { this.screen = 'home'; this.menu = null; this.sel = null; if (this.dv) { this.dv.editing = false; this.dv.fedit = false; } }
     handle(k) {
       if (k === 'off') { this.on = false; this.second = false; return; }
-      if (k === 'contrastUp') { this.contrast = Math.min(4, this.contrast + 1); return; }
-      if (k === 'contrastDown') { this.contrast = Math.max(-4, this.contrast - 1); return; }
+      if (k === 'contrastUp') { this.contrast = Math.min(5, this.contrast + 1); return; } // 2nd + : darker
+      if (k === 'contrastDown') { this.contrast = Math.max(-5, this.contrast - 1); return; } // 2nd − : lighter
       if (this.screen === 'error' || this.screen === 'msg') { this.screen = this.errBack || 'home'; if (!['home', 'data', 'kedit', 'tfunc', 'tsetup', 'tview', 'statsetup', 'statvars', 'mode'].includes(this.screen)) this.screen = 'home'; return; }
       if (k === 'on') return;
       if (k === 'quit') return this.goHome();
@@ -1392,7 +1392,10 @@
     // ================================================================ render
     render() {
       this.scr.classList.toggle('off', !this.on);
-      this.scr.style.setProperty('--ti-ink', String(Math.max(0.35, Math.min(1, 0.85 + this.contrast * 0.06))));
+      // LCD contrast: lower levels fade the pixels; higher ones darken them and shade the glass.
+      const c = this.contrast;
+      this.scr.style.setProperty('--ti-ink', String(c < 0 ? 0.85 + c * 0.13 : 0.85 + c * 0.03));
+      this.scr.style.setProperty('--ti-shade', (c > 0 ? c * 8 : 0) + '%');
       if (!this.on) { this.ind.innerHTML = ''; this.lines.innerHTML = ''; return; }
       const m = this.mode, ind = [];
       if (this.second) ind.push('<b class="i2">2nd</b>');
