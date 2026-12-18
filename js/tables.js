@@ -54,10 +54,116 @@ App.tables = (function () {
       </div>`;
   }
 
+  // ---- Student's t and chi-square (via regularized incomplete beta / gamma) ----
+  const LANCZOS = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+    -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  function lgamma(x) {
+    if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+    x -= 1;
+    let a = LANCZOS[0];
+    const t = x + 7.5;
+    for (let i = 1; i < 9; i++) a += LANCZOS[i] / (x + i);
+    return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+  }
+  const TINY = 1e-300;
+  function betacf(a, b, x) { // continued fraction for the incomplete beta function
+    const qab = a + b, qap = a + 1, qam = a - 1;
+    let c = 1, d = 1 - (qab * x) / qap;
+    if (Math.abs(d) < TINY) d = TINY;
+    d = 1 / d;
+    let h = d;
+    for (let m = 1; m <= 500; m++) {
+      const m2 = 2 * m;
+      let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+      d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d; h *= d * c;
+      aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+      d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < 1e-15) break;
+    }
+    return h;
+  }
+  function betaReg(a, b, x) { // I_x(a, b)
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+    return x < (a + 1) / (a + b + 2) ? (bt * betacf(a, b, x)) / a : 1 - (bt * betacf(b, a, 1 - x)) / b;
+  }
+  function gammaRegLower(a, x) { // P(a, x)
+    if (x <= 0) return 0;
+    const front = Math.exp(-x + a * Math.log(x) - lgamma(a));
+    if (x < a + 1) {
+      let sum = 1 / a, del = sum, ap = a;
+      for (let n = 0; n < 2000; n++) { ap += 1; del *= x / ap; sum += del; if (Math.abs(del) < Math.abs(sum) * 1e-16) break; }
+      return sum * front;
+    }
+    let b = x + 1 - a, c = 1 / TINY, d = 1 / b, h = d;
+    for (let i = 1; i < 2000; i++) {
+      const an = -i * (i - a);
+      b += 2;
+      d = an * d + b; if (Math.abs(d) < TINY) d = TINY;
+      c = b + an / c; if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d;
+      const del = d * c;
+      h *= del;
+      if (Math.abs(del - 1) < 1e-16) break;
+    }
+    return 1 - front * h;
+  }
+  const tUpper = (t, df) => (t <= 0 ? 1 - tUpper(-t, df) : 0.5 * betaReg(df / 2, 0.5, df / (df + t * t)));
+  const chiUpper = (x, df) => 1 - gammaRegLower(df / 2, x / 2);
+  // Solve upperTail(x) = p for x by bisection (upperTail is decreasing in x).
+  function quantile(upperTail, p, hi) {
+    let lo = 0;
+    while (upperTail(hi) > p) hi *= 2;
+    for (let i = 0; i < 200; i++) {
+      const mid = (lo + hi) / 2;
+      if (upperTail(mid) > p) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  }
+  const tQuantile = (p, df) => (df === Infinity ? quantile((z) => 1 - normCdf(z), p, 10) : quantile((t) => tUpper(t, df), p, 50));
+  const chiQuantile = (p, df) => quantile((x) => chiUpper(x, df), p, df + 50);
+
+  function tTableHtml() {
+    const ps = [0.1, 0.05, 0.025, 0.01, 0.005];
+    const dfs = [...Array.from({ length: 30 }, (_, i) => i + 1), 40, 60, 120, Infinity];
+    const rows = dfs.map((df) => `<tr><th>${df === Infinity ? '∞' : df}</th>${ps.map((p) => `<td>${tQuantile(p, df).toFixed(3)}</td>`).join('')}</tr>`).join('');
+    return `
+      <div class="reftable">
+        <h4>Student's t distribution</h4>
+        <p class="muted small">Entries are t such that Pr(T &gt; t) = the column probability, for the given degrees of freedom (df).
+        For two-sided intervals, use the column for half the total tail probability.</p>
+        <table class="ztable"><thead><tr><th>df</th>${ps.map((p) => `<th>${p}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+      </div>`;
+  }
+
+  function chiSquareTableHtml() {
+    const ps = [0.995, 0.99, 0.975, 0.95, 0.9, 0.1, 0.05, 0.025, 0.01, 0.005];
+    const dfs = [...Array.from({ length: 30 }, (_, i) => i + 1), 40, 50, 60, 70, 80, 90, 100];
+    const fmt = (x) => (x < 0.01 ? x.toFixed(5) : x < 1 ? x.toFixed(4) : x.toFixed(3));
+    const rows = dfs.map((df) => `<tr><th>${df}</th>${ps.map((p) => `<td>${fmt(chiQuantile(p, df))}</td>`).join('')}</tr>`).join('');
+    return `
+      <div class="reftable">
+        <h4>Chi-square distribution</h4>
+        <p class="muted small">Entries are x such that Pr(χ² &gt; x) = the column probability, for the given degrees of freedom (df).</p>
+        <table class="ztable"><thead><tr><th>df</th>${ps.map((p) => `<th>${p}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
+      </div>`;
+  }
+
+  const memo = (fn) => { let v; return () => (v === undefined ? (v = fn()) : v); };
+
   // Built-in reference types that exams can use without uploading anything.
   const BUILTIN = {
-    'normal-table': { name: 'Standard normal table', html: normalTableHtml },
+    'normal-table': { name: 'Standard normal table', html: memo(normalTableHtml) },
+    't-table': { name: "Student's t table", html: memo(tTableHtml) },
+    'chi-square-table': { name: 'Chi-square table', html: memo(chiSquareTableHtml) },
   };
 
-  return { normCdf, normalTableHtml, BUILTIN };
+  return { normCdf, tUpper, chiUpper, tQuantile, chiQuantile, normalTableHtml, tTableHtml, chiSquareTableHtml, BUILTIN };
 })();

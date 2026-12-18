@@ -1044,7 +1044,8 @@
               </li>`)}</ul>`
             : html`<p class="muted small">None. This exam's question screen won't show a Tables button.</p>`}
           <div class="row gap">
-            <button class="btn" onClick=${() => addBuiltin('normal-table')} disabled=${curRefs.some((r) => r.builtin === 'normal-table')}>Add normal table</button>
+            ${Object.entries(App.tables.BUILTIN).map(([key, b]) => html`
+              <button class="btn" onClick=${() => addBuiltin(key)} disabled=${curRefs.some((r) => r.builtin === key)}>Add ${b.name}</button>`)}
             <button class="btn" onClick=${() => uploadRefInput.current.click()}>Upload PDF or image…</button>
             <input ref=${uploadRefInput} type="file" accept="application/pdf,image/*" hidden onChange=${uploadRef} />
           </div>`

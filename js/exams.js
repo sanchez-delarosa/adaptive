@@ -64,4 +64,24 @@ App.builtinExams = [
       { id: 'normal', type: 'builtin', builtin: 'normal-table', name: 'Normal table' },
     ],
   },
+  {
+    // Weights from the SOA SRM syllabus (May 2026). The real exam provides standard normal, t and chi-square tables.
+    id: 'SRM',
+    name: 'Exam SRM — Statistics for Risk Modeling',
+    numQuestions: 35,
+    durationMin: 210,
+    builtin: true,
+    topics: [
+      { id: 'stat-learning-basics', name: 'Basics of Statistical Learning', min: 5, max: 10 },
+      { id: 'linear-models', name: 'Linear Models', min: 40, max: 50 },
+      { id: 'time-series', name: 'Time Series Models', min: 10, max: 15 },
+      { id: 'decision-trees', name: 'Decision Trees', min: 20, max: 25 },
+      { id: 'unsupervised-learning', name: 'Unsupervised Learning Techniques', min: 10, max: 15 },
+    ],
+    references: [
+      { id: 'normal', type: 'builtin', builtin: 'normal-table', name: 'Normal table' },
+      { id: 't', type: 'builtin', builtin: 't-table', name: 't table' },
+      { id: 'chi2', type: 'builtin', builtin: 'chi-square-table', name: 'Chi-square table' },
+    ],
+  },
 ];
