@@ -114,7 +114,14 @@
     const link = (href, label, key) => html`<a href=${href} class=${current === key ? 'active' : ''}>${label}</a>`;
     return html`
       <header class="top"><div class="wrap row">
-        <a class="brand" href="#/">Adaptive</a>
+        <a class="brand" href="#/">
+          <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+            <rect x="2" y="15" width="6" height="11" rx="3" fill="#30c4ae" />
+            <rect x="11" y="9" width="6" height="17" rx="3" fill="#ffffff" />
+            <rect x="20" y="2" width="6" height="24" rx="3" fill="#f35b3d" />
+          </svg>
+          <span>ADAPTIVE</span>
+        </a>
         ${!locked && html`<nav>
           ${link('#/', 'Dashboard', '')}${link('#/exam', 'Exam', 'exam')}${link('#/quiz', 'Quiz', 'quiz')}${link('#/bank', 'Questions', 'bank')}${link('#/settings', 'Settings', 'settings')}
         </nav>`}
@@ -126,6 +133,19 @@
   }
 
   // ---- dashboard ----------------------------------------------------------
+  // Small line icons (24x24, stroke-based).
+  const ICONS = {
+    target: html`<circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.5" />`,
+    trend: html`<polyline points="3,17 9,11 13,15 21,7" /><polyline points="15,7 21,7 21,13" />`,
+    book: html`<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" /><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5" />`,
+    play: html`<circle cx="12" cy="12" r="10" /><polygon points="10,8 16,12 10,16" />`,
+    chart: html`<line x1="5" y1="20" x2="5" y2="12" /><line x1="12" y1="20" x2="12" y2="6" /><line x1="19" y1="20" x2="19" y2="10" />`,
+    history: html`<polyline points="3,4 3,9 8,9" /><path d="M3.5 9A9 9 0 1 1 3 12" /><polyline points="12,7 12,12 15,14" />`,
+  };
+  function Icon({ name, size = 24 }) {
+    return html`<svg class="icon" viewBox="0 0 24 24" width=${size} height=${size} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  }
+
   function Ring({ value }) {
     const r = 52, c = 2 * Math.PI * r, frac = Math.max(0, Math.min(1, value / 10));
     return html`<svg class="ring" viewBox="0 0 120 120" width="150" height="150">
@@ -173,41 +193,75 @@
     const answered = attempts.filter((a) => a.answer).length;
 
     if (!questions.length) return html`
-      <div class="card hero">
-        <h2>Welcome</h2>
-        <p>There are no questions for <strong>${exam.name}</strong> yet. This app doesn't include any: you bring your own. Import a question file (to try it out, use <code>data/example-p.json</code> from the project) or write questions yourself.</p>
-        <p class="muted small">Your questions and results are stored only in this browser. See CONVERTING.md in the project for turning PDFs into question files.</p>
-        <div class="row gap"><a class="btn primary" href="#/bank">Import questions</a><a class="btn" href="#/bank/edit/new">Write a question</a></div>
-      </div>`;
+      <section class="hero">
+        <div class="hero-text">
+          <div class="eyebrow">${exam.name}</div>
+          <h1>Bring your questions. <span class="hl">Practice adaptively.</span></h1>
+          <p>There are no questions for this exam yet. This app doesn't include any: import a question file (to try it out, use <code>data/example-p.json</code> from the project) or write questions yourself.</p>
+          <div class="row gap"><a class="btn primary lg" href="#/bank">Import questions</a><a class="btn dark lg" href="#/bank/edit/new">Write a question</a></div>
+          <p class="hero-note">Your questions and results are stored only in this browser. See CONVERTING.md for turning PDFs into question files.</p>
+        </div>
+      </section>`;
+
+    const counted = exams.filter((s) => s.counted);
+    const last = counted[0];
 
     return html`
+      <section class="hero">
+        <div class="hero-text">
+          <div class="eyebrow">${exam.name}</div>
+          <h1>Your level is <span class="hl">${profile.level.toFixed(2)}</span></h1>
+          <p>Your next exam is built around difficulty ${profile.level.toFixed(1)}. Score above ${st.settings.high}% to move up${last ? html`; your last exam scored ${fmtPct(last.scorePct)}` : ''}.</p>
+          <div class="row gap">
+            ${active
+              ? html`<a class="btn primary lg" href=${'#/session/' + active.id}>Resume ${active.kind === 'exam' ? 'exam' : 'quiz'}</a>`
+              : html`<a class="btn primary lg" href="#/exam">Take an exam</a>`}
+            <a class="btn dark lg" href="#/quiz">Start a quiz</a>
+          </div>
+          ${weakest && html`<a class="hero-link" href=${'#/quiz?topic=' + weakest.id}><${Icon} name="play" size=${22} /> Drill your weakest topic: ${weakest.name}</a>`}
+        </div>
+        <div class="hero-visual">
+          <div class="window">
+            <div class="window-bar"><i></i><i></i><i></i></div>
+            <div class="window-body">
+              <${Ring} value=${profile.level} />
+              <div class="window-stats">
+                <div><span class="ws-val">${m.overall}</span><span class="ws-label">Mastery</span></div>
+                <div><span class="ws-val">${counted.length}</span><span class="ws-label">Exams</span></div>
+                <div><span class="ws-val">${answered}</span><span class="ws-label">Answers</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       ${active && html`<div class="card notice row">
         <div>You have an unfinished ${active.kind === 'exam' ? 'exam' : 'quiz'} from ${fmtDate(active.startedAt)}.</div>
         <div class="spacer"></div><a class="btn primary" href=${'#/session/' + active.id}>Resume</a></div>`}
-      <div class="grid3">
-        <div class="card center">
-          <div class="label">Level</div>
-          <${Ring} value=${profile.level} />
-          <div class="muted small">Your next exam is built around difficulty ${profile.level.toFixed(1)}</div>
-        </div>
-        <div class="card center">
+
+      <div class="grid3 features">
+        <div class="card feature">
+          <div class="icon-circle teal"><${Icon} name="target" /></div>
           <div class="label">Mastery</div>
           <div class="big">${m.overall}<span class="muted small"> / 100</span></div>
-          <div class="muted small">Practice rating ${profile.ability.toFixed(2)}</div>
+          <p class="muted small">Recent, difficulty-weighted accuracy across the syllabus.</p>
         </div>
-        <div class="card center">
+        <div class="card feature">
+          <div class="icon-circle orange"><${Icon} name="trend" /></div>
+          <div class="label">Practice rating</div>
+          <div class="big">${profile.ability.toFixed(2)}</div>
+          <p class="muted small">Updated after every question you answer.</p>
+        </div>
+        <div class="card feature">
+          <div class="icon-circle red"><${Icon} name="book" /></div>
           <div class="label">Question bank</div>
           <div class="big">${questions.length}</div>
-          <div class="muted small">${answered} answers recorded</div>
+          <a class="more-link" href="#/bank">Manage questions →</a>
         </div>
       </div>
-      <div class="row gap">
-        <a class="btn primary" href="#/exam">Take an exam</a>
-        <a class="btn" href="#/quiz">Start a quiz</a>
-        ${weakest && html`<a class="btn" href=${'#/quiz?topic=' + weakest.id}>Drill weakest topic: ${weakest.name}</a>`}
-      </div>
+
       <div class="card">
-        <h3>Mastery by topic</h3>
+        <div class="card-head"><div class="icon-circle sm blue"><${Icon} name="chart" size=${18} /></div><h3>Mastery by topic</h3></div>
         ${m.topics.map((t) => html`<div class="bar-row">
           <div class="bar-label">${t.name}</div>
           <div class="bar"><div class="fill" style=${'width:' + t.score + '%'}></div></div>
@@ -215,8 +269,14 @@
           <div class="muted small bar-extra">${t.seen}/${t.pool} seen · ${t.seen ? Math.round(t.accuracy * 100) + '% weighted accuracy' : 'not started'}</div>
         </div>`)}
       </div>
-      <div class="card"><h3>Level history</h3><${LevelChart} sessions=${exams} /></div>
-      <div class="card"><h3>Exam history</h3><${HistoryTable} sessions=${exams} /></div>`;
+      <div class="card">
+        <div class="card-head"><div class="icon-circle sm purple"><${Icon} name="trend" size=${18} /></div><h3>Level history</h3></div>
+        <${LevelChart} sessions=${exams} />
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="icon-circle sm teal"><${Icon} name="history" size=${18} /></div><h3>Exam history</h3></div>
+        <${HistoryTable} sessions=${exams} />
+      </div>`;
   }
 
   // ---- starting sessions --------------------------------------------------
@@ -659,20 +719,20 @@
           </select>
         </div>
         <p class="muted small">${list.length} of ${questions.length} questions</p>
-        <table class="tbl bank">
+        <div class="table-scroll"><table class="tbl bank">
           <thead><tr><th>Source</th><th>Question</th><th>Topic</th><th title="Current difficulty rating (starting estimate in brackets)">Difficulty</th><th>Your record</th><th></th></tr></thead>
           <tbody>${list.slice(0, 400).map((q) => {
             const r = stats[q.id];
             return html`<tr>
               <td class="nowrap">${q.source || q.id}${q.needsReview ? html` <span class="tag warn">check</span>` : ''}</td>
               <td class="snippet">${App.plainText(q.stem, 110)}</td>
-              <td class="nowrap">${q.topics.map((t) => topicName(exam, t)).join(', ')}</td>
+              <td class="topic-cell">${q.topics.map((t) => topicName(exam, t)).join(', ')}</td>
               <td class="nowrap">${q.rating.toFixed(1)} <span class="muted">(${q.difficulty})</span></td>
               <td class="nowrap">${r ? `${r.c}/${r.n}` : html`<span class="muted">—</span>`}</td>
               <td class="nowrap"><a href=${'#/bank/edit/' + encodeURIComponent(q.id)}>Edit</a> · <a href="javascript:void 0" onClick=${() => onDelete(q)}>Delete</a></td>
             </tr>`;
           })}</tbody>
-        </table>
+        </table></div>
         ${list.length > 400 && html`<p class="muted small">Showing the first 400. Use search to narrow down.</p>`}
       </div>
       <div class="card">
