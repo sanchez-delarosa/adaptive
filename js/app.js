@@ -138,7 +138,7 @@
         ${open && html`<div class="nav-scrim" onClick=${closeNav}></div>`}
         <div class="layout-content">
           <${PageHeader} ...${meta} />
-          <main class=${'page-body' + (meta.compact ? ' compact' : '')}>${page}</main>
+          <main class=${'page-body' + (meta.compact ? ' compact' : '')}>${!inSession && html`<${AutoSaveBanner} />`}${page}</main>
           <footer class="footer"><span>Adaptive · personal practice for actuarial exams</span><span>Your data stays in this browser</span></footer>
         </div>
       </div>`;
@@ -232,7 +232,7 @@
       case 'bank':
         if (parts[1] === 'edit') return { icon: 'edit', title: parts[2] === 'new' ? 'New question' : 'Edit question', subtitle: 'Markdown and LaTeX, with a live preview' };
         return { icon: 'database', title: 'Questions', subtitle: `${questions.length} questions for ${exam.name}` };
-      case 'settings': return { icon: 'settings', title: 'Settings', subtitle: 'Engine, exam definitions and reference material' };
+      case 'settings': return { icon: 'settings', title: 'Settings', subtitle: 'Engine, exams, reference material and your data' };
       default: return {
         icon: 'activity', title: 'Dashboard', subtitle: `${exam.name} overview`,
         aside: questions.length ? html`<div class="header-pill"><${Icon} name="target" size=${16} /> Next exam at difficulty ${profile.level.toFixed(1)}</div>` : null,
@@ -1116,7 +1116,7 @@
       </div>
       <div class="card">
         <h3>Backup</h3>
-        <p class="muted">Everything is stored in this browser only. Clearing browser data deletes it, so download a backup now and then.</p>
+        <p class="muted">Everything is stored in this browser only. Clearing browser data deletes it, so download a backup now and then, or turn on <a href="#/settings">auto-save to a file</a> in Settings.</p>
         <div class="row gap">
           <button class="btn" onClick=${onBackup}>Download full backup</button>
           <button class="btn" onClick=${() => restoreRef.current.click()}>Restore from backup…</button>
@@ -1258,6 +1258,7 @@
   function Settings({ st, reload }) {
     const [s, setS] = useState({ ...st.settings });
     const [level, setLevel] = useState(st.profile.level);
+    useEffect(() => setLevel(st.profile.level), [st.profile.level]); // e.g. after history is deleted or restored
     const [saved, setSaved] = useState('');
     const blankExam = { id: '', name: '', numQuestions: 30, durationMin: 180, topicsText: '' };
     const [ex, setEx] = useState({ ...st.exam, topicsText: topicsToText(st.exam.topics) });
@@ -1321,17 +1322,6 @@
         await reload();
       } catch (e) { setExErr(e.message); }
     }
-    async function resetProgress() {
-      if (!confirm(`Reset all progress for ${st.exam.name}? This deletes its exam/quiz history, resets your level, and resets every question's rating to its starting estimate. Questions are kept.`)) return;
-      const allS = await db.getAll('sessions'), allA = await db.getAll('attempts');
-      await db.bulkDel('sessions', allS.filter((x) => x.examId === st.examId).map((x) => x.id));
-      await db.bulkDel('attempts', allA.filter((x) => x.examId === st.examId).map((x) => x.id));
-      await db.del('kv', 'profile:' + st.examId);
-      await db.bulkPut('questions', st.questions.map((q) => ({ ...q, rating: q.difficulty, ratingN: 0 })));
-      setSaved('Progress reset.');
-      await reload();
-    }
-
     return html`
       ${saved && html`<div class="card notice">${saved}</div>`}
       <div class="card">
@@ -1380,12 +1370,301 @@
           </div>`
         : html`<p class="muted small">Save the exam first, then attach reference material here.</p>`}
       </div>
-      <div class="card">
-        <h3>Danger zone</h3>
-        <button class="btn danger" onClick=${resetProgress}>Reset progress for ${st.exam.name}</button>
-      </div>`;
+      <${AutoSaveCard} reload=${reload} />
+      <${HistoryDanger} st=${st} reload=${reload} setSaved=${setSaved} />`;
   }
 
+  // ---- your data: auto-save file, delete history ---------------------------
+  function useFileSync() {
+    const [fs, setFs] = useState(App.fileSync.get());
+    useEffect(() => App.fileSync.subscribe(setFs), []);
+    return fs;
+  }
+
+  // Shown above every page (outside exams) while auto-save waits for the user's OK or has failed.
+  function AutoSaveBanner() {
+    const fs = useFileSync();
+    if (fs.status === 'paused') return html`<div class="alert warn row gap">
+      <span class="grow">Auto-save to <strong>${fs.name}</strong> is paused: after a restart the browser needs your OK to write to the file again.</span>
+      <button class="btn small" onClick=${() => App.fileSync.resume()}>Allow and resume</button>
+    </div>`;
+    if (fs.status === 'error') return html`<div class="alert bad row gap">
+      <span class="grow">Auto-save stopped. ${fs.error}</span>
+      <a class="btn small" href="#/settings">Open Settings</a>
+    </div>`;
+    return null;
+  }
+
+  const dataSummary = (d) => ({
+    sessions: (d.sessions || []).filter((s) => s.status === 'done').length,
+    questions: (d.questions || []).length,
+    at: d.exportedAt,
+  });
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+
+  function AutoSaveCard({ reload }) {
+    const fs = useFileSync();
+    const [pending, setPending] = useState(null); // a picked file that already holds Adaptive data
+    const [err, setErr] = useState('');
+
+    async function choose() {
+      setErr('');
+      try {
+        const { handle, existing } = await App.fileSync.pick();
+        const theirs = existing && dataSummary(existing);
+        if (theirs && (theirs.sessions || theirs.questions)) setPending({ handle, existing, theirs, mine: dataSummary(await db.exportAll()) });
+        else await App.fileSync.attach(handle);
+      } catch (e) { if (!e || e.name !== 'AbortError') setErr(String((e && e.message) || e)); }
+    }
+    async function loadFile() {
+      if (!confirm(`Replace ALL data in this browser with the contents of ${pending.handle.name}? Every exam, question and result here is replaced.`)) return;
+      try { await App.fileSync.attach(pending.handle, { load: pending.existing }); setPending(null); await reload(); }
+      catch (e) { setErr(String((e && e.message) || e)); }
+    }
+    async function overwriteFile() {
+      if (pending.theirs.sessions > pending.mine.sessions
+        && !confirm(`${pending.handle.name} has more history than this browser (${plural(pending.theirs.sessions, 'exam/quiz', 'exams/quizzes')} against ${pending.mine.sessions}). Overwrite it anyway?`)) return;
+      await App.fileSync.attach(pending.handle);
+      setPending(null);
+    }
+    async function stop() {
+      if (!confirm(`Stop auto-saving to ${fs.name}? The file stays where it is, but it won't be updated anymore.`)) return;
+      await App.fileSync.disconnect();
+    }
+
+    let body;
+    if (!fs.supported) body = html`
+      <p class="muted">This browser can't keep a file up to date automatically; it works in Chrome and Edge. Here, download a backup now and then from <a href="#/bank">Questions → Backup</a>.</p>`;
+    else if (pending) body = html`
+      <div class="alert warn">
+        <p><strong>${pending.handle.name}</strong>${` already holds Adaptive data${pending.theirs.at ? ` saved ${fmtDate(pending.theirs.at)}` : ''}: `
+          + `${plural(pending.theirs.sessions, 'finished exam or quiz', 'finished exams and quizzes')} and ${plural(pending.theirs.questions, 'question')}. `
+          + `This browser has ${plural(pending.mine.sessions, 'finished exam or quiz', 'finished exams and quizzes')} and ${plural(pending.mine.questions, 'question')}.`}</p>
+        <div class="row gap">
+          <button class="btn" onClick=${loadFile}>Load the file into this browser</button>
+          <button class="btn" onClick=${overwriteFile}>Overwrite the file with this browser's data</button>
+          <button class="btn ghost" onClick=${() => setPending(null)}>Cancel</button>
+        </div>
+      </div>`;
+    else if (fs.status === 'off') body = html`
+      <p class="muted">Pick a JSON file once, for example in a OneDrive or Dropbox folder, and Adaptive rewrites it a couple of seconds after every change: answers, finished exams and quizzes, levels, questions and settings. It's a full backup, so <a href="#/bank">Restore from backup</a> can load it here or in another browser.</p>
+      <button class="btn primary" onClick=${choose}>Choose a file…</button>`;
+    else body = html`
+      <div class="sync-status">
+        <span class=${'sync-dot ' + fs.status}></span>
+        <div class="grow">
+          ${fs.status === 'on' && html`<div>Saving to <strong>${fs.name}</strong></div>
+            <div class="muted small">${fs.saving ? 'Saving…' : fs.lastSaved ? 'Last saved ' + fmtDate(fs.lastSaved) : 'Not saved yet'}. The browser shows only the file's name, not its folder.</div>`}
+          ${fs.status === 'paused' && html`<div>Paused: <strong>${fs.name}</strong></div>
+            <div class="muted small">After a restart the browser asks again before a page can write to a file.</div>`}
+          ${fs.status === 'error' && html`<div>Stopped</div><div class="muted small">${fs.error}</div>`}
+        </div>
+      </div>
+      <div class="row gap">
+        ${fs.status === 'on' && html`<button class="btn" onClick=${() => App.fileSync.save()} disabled=${fs.saving}>Save now</button>`}
+        ${fs.status === 'paused' && html`<button class="btn primary" onClick=${() => App.fileSync.resume()}>Allow and resume</button>`}
+        <button class="btn" onClick=${choose}>${fs.status === 'error' ? 'Choose a file…' : 'Use another file…'}</button>
+        <button class="btn ghost" onClick=${stop}>Stop auto-saving</button>
+      </div>`;
+
+    return html`<div class="card">
+      <h3>Auto-save to a file</h3>
+      ${body}
+      ${err && html`<div class="msg bad">${err}</div>`}
+    </div>`;
+  }
+
+  const UNDO_KEY = 'local:undoHistory'; // kept in this browser only, not in backups or the auto-save file
+  const UNDO_DAYS = 30;
+
+  function HistoryDanger({ st, reload, setSaved }) {
+    const [open, setOpen] = useState(false);
+    const [undo, setUndo] = useState(null);
+    async function loadUndo() {
+      const u = (await db.get('kv', UNDO_KEY))?.value;
+      if (u && Date.now() - u.at > UNDO_DAYS * 864e5) { await db.del('kv', UNDO_KEY); setUndo(null); }
+      else setUndo(u || null);
+    }
+    useEffect(() => { loadUndo(); }, []);
+
+    async function restore() {
+      const later = (await db.getAll('sessions')).some((s) => undo.examIds.includes(s.examId) && s.startedAt > undo.at);
+      if (!confirm(`Bring back the history deleted ${fmtDate(undo.at)} (${undo.label})?`
+        + (later ? '\n\nExams and quizzes taken since then are kept, but your level and the question ratings go back to the values from before the deletion.' : ''))) return;
+      await db.bulkPut('sessions', undo.sessions);
+      await db.bulkPut('attempts', undo.attempts);
+      if (undo.profiles.length) await db.bulkPut('kv', undo.profiles);
+      const r = new Map(undo.ratings.map((x) => [x.id, x]));
+      const qs = (await db.getAll('questions')).filter((q) => r.has(q.id));
+      if (qs.length) await db.bulkPut('questions', qs.map((q) => ({ ...q, rating: r.get(q.id).rating, ratingN: r.get(q.id).ratingN })));
+      await db.del('kv', UNDO_KEY);
+      setUndo(null);
+      setSaved('History restored.');
+      await reload();
+    }
+    async function discardUndo() {
+      if (!confirm('Discard the undo copy? The deleted history can then only come back from a backup file.')) return;
+      await db.del('kv', UNDO_KEY);
+      setUndo(null);
+    }
+    async function deleted(snapshot) {
+      setOpen(false);
+      setUndo(snapshot);
+      setSaved(`Deleted the history for ${snapshot.label}. You can still bring it back below.`);
+      window.scrollTo(0, 0);
+      await reload();
+    }
+
+    return html`<div class="card danger-zone">
+      <h3>Danger zone</h3>
+      ${undo && html`<div class="alert row gap">
+        <span class="grow">History for <strong>${undo.label}</strong> was deleted ${fmtDate(undo.at)}: ${plural(undo.sessions.length, 'exam or quiz', 'exams and quizzes')}, ${plural(undo.attempts.length, 'answer')}. You can bring it back until ${fmtDate(undo.at + UNDO_DAYS * 864e5)}.</span>
+        <button class="btn small" onClick=${restore}>Bring it back</button>
+        <button class="btn small ghost" onClick=${discardUndo}>Discard</button>
+      </div>`}
+      <div class="danger-row">
+        <div class="grow">
+          <strong>Delete history</strong>
+          <div class="muted small">Deletes exams and quizzes (finished or not), your answers, your level and the question ratings they produced, for one exam or for all of them. Questions, exam definitions, reference material, settings and calculators are kept.</div>
+        </div>
+        <button class="btn danger" onClick=${() => setOpen(true)}>Delete history…</button>
+      </div>
+      ${open && html`<${DeleteHistoryDialog} st=${st} hasUndo=${!!undo} onClose=${() => setOpen(false)} onDeleted=${deleted} />`}
+    </div>`;
+  }
+
+  const DELETE_WAIT = 8; // seconds before the final button works
+
+  function DeleteHistoryDialog({ st, hasUndo, onClose, onDeleted }) {
+    const fs = useFileSync();
+    const [scope, setScope] = useState('exam');
+    const [data, setData] = useState(null);
+    const [backedUp, setBackedUp] = useState(false);
+    const [skipBackup, setSkipBackup] = useState(false);
+    const [phrase, setPhrase] = useState('');
+    const [wait, setWait] = useState(DELETE_WAIT);
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState('');
+    const cancelRef = useRef(null);
+
+    useEffect(() => {
+      Promise.all(['sessions', 'attempts', 'kv', 'questions'].map((s) => db.getAll(s)))
+        .then(([sessions, attempts, kv, questions]) => setData({ sessions, attempts, kv, questions }));
+      cancelRef.current && cancelRef.current.focus();
+    }, []);
+    // Changing what gets deleted restarts the wait and asks for the phrase again.
+    useEffect(() => {
+      setWait(DELETE_WAIT);
+      setPhrase('');
+      const t = setInterval(() => setWait((w) => Math.max(0, w - 1)), 1000);
+      return () => clearInterval(t);
+    }, [scope]);
+    useEffect(() => {
+      const k = (e) => { if (e.key === 'Escape' && !busy) onClose(); };
+      addEventListener('keydown', k);
+      return () => removeEventListener('keydown', k);
+    }, [busy]);
+
+    const ids = scope === 'all' ? st.exams.map((e) => e.id) : [st.examId];
+    const label = scope === 'all' ? 'all exams' : st.exam.name;
+    const want = scope === 'all' ? 'delete all history' : 'delete ' + st.exam.id.toLowerCase();
+    const inScope = (x) => ids.includes(x.examId);
+    const sess = data ? data.sessions.filter(inScope) : [];
+    const att = data ? data.attempts.filter(inScope) : [];
+    const prof = data ? data.kv.filter((r) => r.key.startsWith('profile:') && ids.includes(r.key.slice(8))) : [];
+    const rated = data ? data.questions.filter((q) => inScope(q) && (q.ratingN || q.rating !== q.difficulty)) : [];
+    const rows = st.exams.filter((e) => ids.includes(e.id)).map((e) => {
+      const ss = sess.filter((s) => s.examId === e.id);
+      const p = prof.find((r) => r.key === 'profile:' + e.id);
+      return {
+        e, p,
+        exams: ss.filter((s) => s.kind === 'exam' && s.status === 'done').length,
+        quizzes: ss.filter((s) => s.kind === 'quiz' && s.status === 'done').length,
+        openExams: ss.filter((s) => s.kind === 'exam' && s.status !== 'done').length,
+        openQuizzes: ss.filter((s) => s.kind === 'quiz' && s.status !== 'done').length,
+        answers: att.filter((a) => a.examId === e.id).length,
+      };
+    }).filter((r) => r.exams || r.quizzes || r.openExams || r.openQuizzes || r.answers || r.p);
+    const openCount = rows.reduce((n, r) => n + r.openExams + r.openQuizzes, 0);
+    const nothing = data && !rows.length && !rated.length;
+    const phraseOk = phrase.trim().toLowerCase() === want;
+    const backupOk = backedUp || skipBackup;
+    const ready = data && !nothing && phraseOk && backupOk && wait === 0 && !busy;
+
+    async function backup() {
+      download(`adaptive-backup-${new Date().toISOString().slice(0, 10)}.json`, await db.exportAll());
+      setBackedUp(true);
+    }
+    async function doDelete() {
+      if (!ready) return;
+      setBusy(true);
+      try {
+        const snapshot = {
+          at: Date.now(), label, examIds: ids, sessions: sess, attempts: att, profiles: prof,
+          ratings: rated.map((q) => ({ id: q.id, rating: q.rating, ratingN: q.ratingN || 0 })),
+        };
+        await db.put('kv', { key: UNDO_KEY, value: snapshot }); // the undo copy goes first
+        await db.bulkDel('sessions', sess.map((s) => s.id));
+        await db.bulkDel('attempts', att.map((a) => a.id));
+        if (prof.length) await db.bulkDel('kv', prof.map((r) => r.key));
+        if (rated.length) await db.bulkPut('questions', rated.map((q) => ({ ...q, rating: q.difficulty, ratingN: 0 })));
+        await onDeleted(snapshot);
+      } catch (e) { setErr(String((e && e.message) || e)); setBusy(false); }
+    }
+
+    return html`<div class="modal-scrim" onClick=${(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dh-title">
+        <div class="modal-header"><h3 id="dh-title">Delete history</h3></div>
+        <div class="modal-body">
+          <ol class="steps">
+            <li class=${data && !nothing ? 'done' : ''}>
+              <div class="step-title">Choose what to delete</div>
+              <div class="seg">
+                <button class=${scope === 'exam' ? 'on' : ''} onClick=${() => setScope('exam')}>Only ${st.exam.name}</button>
+                <button class=${scope === 'all' ? 'on' : ''} onClick=${() => setScope('all')}>All exams (${st.exams.length})</button>
+              </div>
+              ${!data ? html`<p class="muted small">Counting…</p>`
+                : nothing ? html`<p class="muted small">There's no history to delete for ${label}.</p>`
+                : html`<table class="tbl compact">
+                  <thead><tr><th>Exam</th><th>Exams</th><th>Quizzes</th><th>Answers</th><th>Level</th></tr></thead>
+                  <tbody>${rows.map((r) => html`<tr>
+                    <td>${r.e.name}</td>
+                    <td class="nowrap">${r.exams}${r.openExams ? html` <span class="tag warn">+${r.openExams} unfinished</span>` : ''}</td>
+                    <td class="nowrap">${r.quizzes}${r.openQuizzes ? html` <span class="tag warn">+${r.openQuizzes} unfinished</span>` : ''}</td>
+                    <td>${r.answers}</td>
+                    <td class="nowrap">${r.p ? html`${r.p.value.level.toFixed(2)} → ${st.settings.startLevel.toFixed(2)}` : html`<span class="muted">start</span>`}</td>
+                  </tr>`)}</tbody>
+                </table>
+                <p class="muted small">${rated.length ? `${plural(rated.length, 'question rating')} ${rated.length === 1 ? 'goes back to its' : 'go back to their'} starting estimate. ` : ''}Questions, exam definitions, reference material, settings and calculators are kept.</p>
+                ${openCount > 0 && html`<div class="msg bad">${plural(openCount, 'exam or quiz', 'exams and quizzes')} still in progress will be deleted too.</div>`}`}
+            </li>
+            <li class=${backupOk ? 'done' : ''}>
+              <div class="step-title">Keep a copy</div>
+              <div class="row gap">
+                <button class=${'btn' + (backedUp ? ' on' : '')} onClick=${backup}>${backedUp ? '✓ Backup downloaded' : 'Download a backup'}</button>
+                <label class="small"><input type="checkbox" checked=${skipBackup} onChange=${(e) => setSkipBackup(e.target.checked)} /> Delete without a backup</label>
+              </div>
+              <p class="muted small">This browser also keeps an undo copy for ${UNDO_DAYS} days${hasUndo ? ', which replaces the undo copy of your earlier deletion' : ''}. Clearing the browser's data deletes it.
+                ${fs.status === 'on' && html` Your auto-save file <strong>${fs.name}</strong> is updated too, so it won't keep the deleted history.`}</p>
+            </li>
+            <li class=${phraseOk ? 'done' : ''}>
+              <div class="step-title">Type <code>${want}</code> to confirm</div>
+              <input class="confirm-input" value=${phrase} onInput=${(e) => setPhrase(e.target.value)} placeholder=${want} autocomplete="off" spellcheck="false" disabled=${nothing} />
+            </li>
+          </ol>
+          ${err && html`<div class="msg bad">${err}</div>`}
+        </div>
+        <div class="modal-footer">
+          <button class="btn" ref=${cancelRef} onClick=${onClose} disabled=${busy}>Cancel</button>
+          <button class="btn danger solid" onClick=${doDelete} disabled=${!ready}>
+            ${busy ? 'Deleting…' : `Delete history for ${label}` + (wait > 0 ? ` (${wait})` : '')}
+          </button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  App.fileSync.init().catch((e) => console.error('Auto-save setup failed:', e));
   const rootEl = document.getElementById('root');
   rootEl.innerHTML = '';
   render(html`<${Root} />`, rootEl);

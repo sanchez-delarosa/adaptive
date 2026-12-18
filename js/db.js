@@ -14,6 +14,18 @@ App.db = (function () {
     ['kv', 'key'],
   ];
   let dbPromise = null;
+  // kv rows whose key starts with this belong to this browser only (the auto-save file handle, the undo copy
+  // of deleted history): they are left out of backups and kept when a backup is restored.
+  const LOCAL = 'local:';
+  const isLocal = (store, key) => store === 'kv' && typeof key === 'string' && key.startsWith(LOCAL);
+
+  // Listeners run after any change to the saved data (used by the auto-save file).
+  const listeners = new Set();
+  function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+  function changed(store, keys) {
+    if (keys && keys.length && keys.every((k) => isLocal(store, k))) return;
+    for (const fn of listeners) { try { fn(store); } catch (e) { console.error(e); } }
+  }
 
   function open() {
     if (dbPromise) return dbPromise;
@@ -36,20 +48,27 @@ App.db = (function () {
 
   async function getAll(store) { const d = await open(); return req(d.transaction(store).objectStore(store).getAll()); }
   async function get(store, key) { const d = await open(); return req(d.transaction(store).objectStore(store).get(key)); }
-  async function put(store, obj) { const d = await open(); const t = d.transaction(store, 'readwrite'); t.objectStore(store).put(obj); return done(t); }
-  async function bulkPut(store, arr) { const d = await open(); const t = d.transaction(store, 'readwrite'); const s = t.objectStore(store); for (const o of arr) s.put(o); return done(t); }
-  async function del(store, key) { const d = await open(); const t = d.transaction(store, 'readwrite'); t.objectStore(store).delete(key); return done(t); }
-  async function bulkDel(store, keys) { const d = await open(); const t = d.transaction(store, 'readwrite'); const s = t.objectStore(store); for (const k of keys) s.delete(k); return done(t); }
-  async function clear(store) { const d = await open(); const t = d.transaction(store, 'readwrite'); t.objectStore(store).clear(); return done(t); }
+  const keyOf = (store, o) => o[store === 'kv' ? 'key' : 'id'];
+  async function put(store, obj) { const d = await open(); const t = d.transaction(store, 'readwrite'); t.objectStore(store).put(obj); await done(t); changed(store, [keyOf(store, obj)]); }
+  async function bulkPut(store, arr) { const d = await open(); const t = d.transaction(store, 'readwrite'); const s = t.objectStore(store); for (const o of arr) s.put(o); await done(t); changed(store, arr.map((o) => keyOf(store, o))); }
+  async function del(store, key) { const d = await open(); const t = d.transaction(store, 'readwrite'); t.objectStore(store).delete(key); await done(t); changed(store, [key]); }
+  async function bulkDel(store, keys) { const d = await open(); const t = d.transaction(store, 'readwrite'); const s = t.objectStore(store); for (const k of keys) s.delete(k); await done(t); changed(store, keys); }
+  async function clear(store) { const d = await open(); const t = d.transaction(store, 'readwrite'); t.objectStore(store).clear(); await done(t); changed(store); }
 
   async function exportAll() {
     const out = { format: BACKUP_FORMATS[0], exportedAt: new Date().toISOString() };
-    for (const [name] of STORES) out[name] = await getAll(name);
+    for (const [name] of STORES) out[name] = (await getAll(name)).filter((o) => !isLocal(name, keyOf(name, o)));
     return out;
   }
+  const isBackup = (data) => !!data && BACKUP_FORMATS.includes(data.format);
   async function importAll(data) {
-    if (!data || !BACKUP_FORMATS.includes(data.format)) throw new Error('This is not an Adaptive backup file.');
-    for (const [name] of STORES) { await clear(name); await bulkPut(name, data[name] || []); }
+    if (!isBackup(data)) throw new Error('This is not an Adaptive backup file.');
+    const keep = (await getAll('kv')).filter((o) => isLocal('kv', o.key));
+    for (const [name] of STORES) {
+      await clear(name);
+      await bulkPut(name, (data[name] || []).filter((o) => !isLocal(name, keyOf(name, o))));
+    }
+    if (keep.length) await bulkPut('kv', keep);
   }
 
   // One-time copy from the database used under the app's earlier name.
@@ -78,5 +97,5 @@ App.db = (function () {
     return true;
   }
 
-  return { getAll, get, put, bulkPut, del, bulkDel, clear, exportAll, importAll, migrateLegacy };
+  return { getAll, get, put, bulkPut, del, bulkDel, clear, exportAll, importAll, isBackup, onChange, migrateLegacy };
 })();

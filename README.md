@@ -13,6 +13,10 @@ The first load needs internet for the math and Markdown libraries (loaded from a
 
 Your data lives in the browser's storage for that exact address. The online version, the local file and localhost each count as a separate place, and so does each browser and device. Use **Questions → Download full backup** regularly, and **Restore** to move your data to another browser or computer.
 
+In Chrome and Edge, **Settings → Auto-save to a file** keeps a JSON file up to date for you: pick the file once (a OneDrive or Dropbox folder works well) and the app rewrites it a couple of seconds after every change. It's an ordinary full backup, so **Restore** reads it anywhere. After a browser restart the browser may ask again before the page can write to the file; a banner offers **Allow and resume**. Firefox and Safari don't support this, so download backups there.
+
+**Settings → Delete history** erases exams and quizzes, answers, levels and the question ratings they produced, for one exam or for all of them (questions, exams, reference material and settings are kept). It asks you to review what goes, download a backup (or say you don't want one), type a confirmation phrase and wait a few seconds. The browser then keeps an undo copy for 30 days, shown in the same card.
+
 ## First steps
 
 1. Go to **Questions → Import JSON…** and load your question files. To try the app first, load [data/example-p.json](data/example-p.json) (three sample questions).
@@ -128,6 +132,7 @@ For written exams such as ASTAM, a question can have parts instead of choices:
 - `js/engine.js`: level rule, ratings, exam generator, mastery (no UI, easy to tweak)
 - `js/app.js`: interface
 - `js/db.js`: browser storage (IndexedDB)
+- `js/filesync.js`: auto-save to a JSON file (Chrome and Edge)
 - `js/render.js`: Markdown + LaTeX rendering
 - `js/exams.js`: built-in exam definitions
 - `js/calc/ti30xs.js`, `js/calc/ba2pro.js`, `css/calc.css`: calculator simulators (TI-30XS MultiView, BA II Plus Professional)
