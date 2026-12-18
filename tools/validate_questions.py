@@ -6,7 +6,9 @@ Usage:
     python tools/validate_questions.py data/*.json --topics general-probability,univariate,multivariate
 
 Checks every question for: unique id, non-empty stem, 2-6 non-empty choices,
-an answer letter that matches a choice, a difficulty between 0 and 10, topics
+an answer letter that matches a choice (or, for "type": "written" questions, a
+parts list where every part has a stem, a model solution and positive points),
+a difficulty between 0 and 10, topics
 (against --topics if given), and balanced math delimiters ($ signs that are not
 written as \\$ must come in pairs). Exits with status 1 if any error is found.
 No third-party packages needed.
@@ -53,19 +55,43 @@ def check_file(path, allowed_topics, seen_ids):
             seen_ids[qid] = path
 
         stem = q.get("stem", "")
-        if not str(stem).strip():
-            problems.append("empty stem")
+        qtype = q.get("type", "choice")
+        written = qtype == "written"
+        if qtype not in ("choice", "written"):
+            problems.append(f'unknown type "{qtype}" (use "choice" or "written")')
 
-        choices = q.get("choices")
-        if not isinstance(choices, list) or not 2 <= len(choices) <= 6:
-            problems.append("choices must be a list of 2 to 6 items")
-            choices = choices if isinstance(choices, list) else []
-        elif any(not str(c).strip() for c in choices):
-            problems.append("a choice is empty")
+        if written:
+            # Written-answer question: a case "stem" plus parts, each with points and a model solution.
+            choices = []
+            parts = q.get("parts")
+            if not isinstance(parts, list) or not parts:
+                problems.append("written questions need a non-empty parts list")
+                parts = []
+            for j, p in enumerate(parts):
+                lab = (p or {}).get("label") or f"part {j + 1}"
+                if not str((p or {}).get("stem", "")).strip():
+                    problems.append(f"{lab}: empty stem")
+                if not str((p or {}).get("solution", "")).strip():
+                    problems.append(f"{lab}: empty solution")
+                pts = (p or {}).get("points")
+                if not isinstance(pts, (int, float)) or pts <= 0:
+                    problems.append(f"{lab}: points must be a positive number")
+            if not str(stem).strip() and not parts:
+                problems.append("empty stem")
+        else:
+            parts = []
+            if not str(stem).strip():
+                problems.append("empty stem")
+            choices = q.get("choices")
+            if not isinstance(choices, list) or not 2 <= len(choices) <= 6:
+                problems.append("choices must be a list of 2 to 6 items")
+                choices = choices if isinstance(choices, list) else []
+            elif any(not str(c).strip() for c in choices):
+                problems.append("a choice is empty")
 
-        ans = str(q.get("answer", "")).strip().upper()
-        if ans not in LETTERS[: len(choices)] or not ans:
-            problems.append(f'answer "{q.get("answer")}" does not match a choice')
+            ans = str(q.get("answer", "")).strip().upper()
+            if ans not in LETTERS[: len(choices)] or not ans:
+                problems.append(f'answer "{q.get("answer")}" does not match a choice')
 
         diff = q.get("difficulty")
         if diff is None:
@@ -81,10 +107,13 @@ def check_file(path, allowed_topics, seen_ids):
             if unknown:
                 problems.append(f"unknown topics {unknown}")
 
-        if not str(q.get("solution", "")).strip():
+        if not written and not str(q.get("solution", "")).strip():
             warnings.append(f"{qid}: no solution")
 
         fields = [("stem", stem), ("solution", q.get("solution", ""))] + [(f"choice {LETTERS[j]}", c) for j, c in enumerate(choices)]
+        for j, p in enumerate(parts):
+            lab = (p or {}).get("label") or f"part {j + 1}"
+            fields += [(f"{lab} stem", (p or {}).get("stem", "")), (f"{lab} solution", (p or {}).get("solution", ""))]
         for name, text in fields:
             if len(UNESCAPED_DOLLAR.findall(str(text))) % 2:
                 problems.append(f"{name}: odd number of $ signs (write money as \\$)")

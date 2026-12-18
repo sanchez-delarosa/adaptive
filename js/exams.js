@@ -84,4 +84,26 @@ App.builtinExams = [
       { id: 'chi2', type: 'builtin', builtin: 'chi-square-table', name: 'Chi-square table' },
     ],
   },
+  {
+    // Written-answer exam (self-graded in the app). SOA ASTAM syllabus, October 2026:
+    // 3 hours, 6 questions worth 60 points (5 answered on paper, 1 in Excel).
+    id: 'ASTAM',
+    name: 'Exam ASTAM — Advanced Short-Term Actuarial Mathematics',
+    numQuestions: 6,
+    durationMin: 180,
+    builtin: true,
+    topics: [
+      { id: 'severity-models', name: 'Severity Models', min: 8, max: 18 },
+      { id: 'aggregate-models', name: 'Aggregate Models', min: 12, max: 22 },
+      { id: 'coverage-modifications', name: 'Coverage Modifications', min: 8, max: 18 },
+      { id: 'parametric-models', name: 'Construction and Selection of Parametric Models', min: 14, max: 24 },
+      { id: 'credibility', name: 'Credibility', min: 12, max: 20 },
+      { id: 'reserving-pricing', name: 'Reserving and Pricing for Short-Term Coverages', min: 15, max: 29 },
+    ],
+    references: [
+      { id: 'normal', type: 'builtin', builtin: 'normal-table', name: 'Normal table' },
+      { id: 't', type: 'builtin', builtin: 't-table', name: 't table' },
+      { id: 'chi2', type: 'builtin', builtin: 'chi-square-table', name: 'Chi-square table' },
+    ],
+  },
 ];

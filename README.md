@@ -88,6 +88,31 @@ Uploaded files are stored in the browser with everything else and are included i
 - Math: `$...$` inline, `$$...$$` display. A literal dollar sign must be `\$` (in JSON: `"\\$"`).
 - Importing a file again updates question text but keeps each question's learned difficulty.
 
+### Written-answer questions (self-graded)
+
+For written exams such as ASTAM, a question can have parts instead of choices:
+
+```json
+{
+  "id": "soa-astam-09",
+  "type": "written",
+  "source": "SOA Exam ASTAM Sample Question 9",
+  "topics": ["credibility"],
+  "difficulty": 5,
+  "stem": "Case text and data shared by all parts",
+  "parts": [
+    { "label": "(a)", "points": 3, "stem": "Part text", "solution": "Model solution" },
+    { "label": "(b)", "points": 7, "stem": "Part text", "solution": "Model solution" }
+  ],
+  "excel": false
+}
+```
+
+- **In an exam** you work the parts (on paper, or in the optional boxes) with no solutions shown. After you submit, a self-grading screen shows each part's model solution; mark it **Got it** (full points), **Partly** (half) or **Missed**. The exam is scored, and your level updated, when you finish grading.
+- **In a quiz** you reveal and grade one part at a time.
+- A question's score is its graded points divided by its total points. Ratings, mastery and the level rule use that fraction in place of right/wrong.
+- `"excel": true` marks a question meant to be worked in a spreadsheet.
+
 ## Files
 
 - `index.html`: entry point

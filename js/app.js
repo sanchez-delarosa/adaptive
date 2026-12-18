@@ -91,11 +91,12 @@
 
     const [path, query] = parseHash(hash);
     const parts = path.split('/').filter(Boolean);
-    const inSession = parts[0] === 'session';
+    const inSession = parts[0] === 'session' || parts[0] === 'grade';
     const closeOnMobile = () => { if (window.innerWidth < 992) setNavOpen(false); };
     let page;
     if (parts[0] === 'session') page = html`<${Runner} key=${parts[1]} st=${st} id=${parts[1]} reload=${reload} />`;
     else if (parts[0] === 'results') page = html`<${Results} key=${parts[1]} st=${st} id=${parts[1]} />`;
+    else if (parts[0] === 'grade') page = html`<${Grader} key=${parts[1]} st=${st} id=${parts[1]} reload=${reload} />`;
     else if (parts[0] === 'exam') page = html`<${ExamSetup} st=${st} reload=${reload} />`;
     else if (parts[0] === 'quiz') page = html`<${QuizSetup} st=${st} reload=${reload} query=${query} />`;
     else if (parts[0] === 'bank' && parts[1] === 'edit') page = html`<${Editor} key=${parts[2]} st=${st} id=${parts[2]} reload=${reload} />`;
@@ -182,6 +183,7 @@
         return { icon: isExam ? 'clipboard' : 'zap', title: isExam ? (s.custom ? 'Custom exam' : 'Exam in progress') : 'Quiz', subtitle: exam.name, compact: true };
       }
       case 'results': return { icon: 'check-circle', title: 'Results', subtitle: 'Review every question and its solution' };
+      case 'grade': return { icon: 'edit', title: 'Self-grade', subtitle: `${exam.name} · compare your answers with the model solutions`, compact: true };
       case 'exam': return { icon: 'clipboard', title: 'Practice exam', subtitle: 'Timed, adaptive exams that move your level' };
       case 'quiz': return { icon: 'zap', title: 'Quiz', subtitle: 'Untimed practice with instant feedback' };
       case 'bank':
@@ -271,7 +273,7 @@
       <tbody>${sessions.map((s) => html`<tr>
         <td>${fmtDate(s.finishedAt)}${s.custom ? html` <span class="tag">custom</span>` : ''}</td>
         <td>${s.actualDifficulty.toFixed(1)}</td>
-        <td>${fmtPct(s.scorePct)} <span class="muted">(${s.correct}/${s.total})</span></td>
+        <td>${fmtPct(s.scorePct)} <span class="muted">(${fmtNum(s.correct)}/${s.total})</span></td>
         <td>${s.counted
           ? html`${s.levelAfter.toFixed(2)} <span class=${s.levelDelta > 0 ? 'up' : s.levelDelta < 0 ? 'down' : 'muted'}>(${sign(s.levelDelta)})</span>`
           : html`<span class="muted" title=${s.notCountedReason || ''}>N/A</span>`}</td>
@@ -282,7 +284,9 @@
   function Dashboard({ st }) {
     const { exam, profile, sessions, questions, attempts } = st;
     const m = useMemo(() => E.mastery({ exam, questions, attempts }), [st]);
-    const active = sessions.find((s) => s.status === 'active');
+    const active = sessions.find((s) => s.status === 'active' || s.status === 'grading');
+    const activeHref = active && (active.status === 'grading' ? '#/grade/' : '#/session/') + active.id;
+    const activeLabel = active && (active.status === 'grading' ? 'Finish grading' : 'Resume ' + (active.kind === 'exam' ? 'exam' : 'quiz'));
     const exams = sessions.filter((s) => s.kind === 'exam' && s.status === 'done');
     const weakest = m.topics.filter((t) => t.pool && t.seen).sort((a, b) => a.score - b.score)[0];
     const answered = attempts.filter((a) => a.answer).length;
@@ -323,7 +327,7 @@
             <p>Your next exam is built around difficulty ${profile.level.toFixed(1)}. Score above ${st.settings.high}% to move up and below ${st.settings.low}% to move down${last ? html`; your last exam scored ${fmtPct(last.scorePct)}` : ''}.</p>
             <div class="row gap">
               ${active
-                ? html`<a class="btn primary" href=${'#/session/' + active.id}>Resume ${active.kind === 'exam' ? 'exam' : 'quiz'}</a>`
+                ? html`<a class="btn primary" href=${activeHref}>${activeLabel}</a>`
                 : html`<a class="btn primary" href="#/exam">Take an exam</a>`}
               <a class="btn outline" href="#/quiz">Start a quiz</a>
               ${weakest && html`<a class="btn link" href=${'#/quiz?topic=' + weakest.id}>Drill weakest topic: ${weakest.name}</a>`}
@@ -335,8 +339,10 @@
 
       ${active && html`<div class="alert row">
         <${Icon} name="clipboard" size=${18} />
-        <div>You have an unfinished ${active.kind === 'exam' ? 'exam' : 'quiz'} from ${fmtDate(active.startedAt)}.</div>
-        <div class="spacer"></div><a class="btn primary small" href=${'#/session/' + active.id}>Resume</a></div>`}
+        <div>${active.status === 'grading'
+          ? `Your exam from ${fmtDate(active.startedAt)} is waiting for you to grade the written answers.`
+          : `You have an unfinished ${active.kind === 'exam' ? 'exam' : 'quiz'} from ${fmtDate(active.startedAt)}.`}</div>
+        <div class="spacer"></div><a class="btn primary small" href=${activeHref}>${activeLabel}</a></div>`}
 
       <div class="stat-grid">
         ${stat('primary', 'award', 'Level', profile.level.toFixed(2), '#/exam', 'Take an exam')}
@@ -366,9 +372,10 @@
 
   // ---- starting sessions --------------------------------------------------
   async function abandonActive(st) {
-    const active = st.sessions.find((s) => s.status === 'active');
+    const active = st.sessions.find((s) => s.status === 'active' || s.status === 'grading');
     if (!active) return true;
-    if (!confirm(`You have an unfinished ${active.kind}. Discard it and start a new one?`)) return false;
+    const what = active.status === 'grading' ? 'exam waiting to be graded' : active.kind;
+    if (!confirm(`You have an unfinished ${what}. Discard it and start a new one?`)) return false;
     await db.del('sessions', active.id);
     return true;
   }
@@ -496,6 +503,55 @@
     </aside>`;
   }
 
+  // ---- written-answer questions (self-graded) ------------------------------
+  const fmtNum = (x) => (Number.isInteger(x) ? String(x) : x.toFixed(1));
+  const gradeLabel = (g) => (E.GRADES.find((x) => x.value === g) || {}).label;
+
+  function GradeButtons({ value, onGrade, points }) {
+    return html`<div class="grade-row">
+      <span class="muted small">How did you do?</span>
+      ${E.GRADES.map((g) => html`<button class=${'grade-btn ' + g.cls + (value === g.value ? ' on' : '')} onClick=${() => onGrade(g.value)}>
+        ${g.label}<span class="grade-pts">${fmtNum(points * g.value)} / ${fmtNum(points)}</span></button>`)}
+    </div>`;
+  }
+
+  // mode: 'answer' (exam, no solutions) · 'quiz' (reveal + grade per part) · 'grade' (after an exam) · 'review' (read-only)
+  function WrittenParts({ q, s, mode, setS }) {
+    const work = (s.work && s.work[q.id]) || {};
+    const notes = work.notes || [];
+    const grades = E.writtenGrades(s, q);
+    const shown = (s.revealedParts && s.revealedParts[q.id]) || {};
+    const editable = mode === 'answer' || mode === 'quiz';
+    const setNote = (i, v) => setS((cur) => {
+      const w = { ...((cur.work && cur.work[q.id]) || {}) };
+      const n = [...(w.notes || [])]; n[i] = v;
+      return { ...cur, work: { ...cur.work, [q.id]: { ...w, notes: n } } };
+    });
+    const setGrade = (i, g) => setS((cur) => {
+      const gs = [...((cur.grades && cur.grades[q.id]) || q.parts.map(() => null))]; gs[i] = g;
+      return { ...cur, grades: { ...cur.grades, [q.id]: gs } };
+    });
+    const reveal = (i) => setS((cur) => ({ ...cur, revealedParts: { ...cur.revealedParts, [q.id]: { ...((cur.revealedParts && cur.revealedParts[q.id]) || {}), [i]: true } } }));
+    return html`<div class="parts">
+      ${q.parts.map((p, i) => {
+        const showSol = mode === 'grade' || mode === 'review' || (mode === 'quiz' && shown[i]);
+        const g = grades[i];
+        return html`<div class=${'part' + (g != null ? ' graded g-' + (E.GRADES.find((x) => x.value === g) || {}).cls : '')}>
+          <div class="part-head"><strong>${p.label}</strong><span class="tag">${fmtNum(p.points)} pt${p.points === 1 ? '' : 's'}</span>
+            ${mode === 'review' && g != null && html`<span class=${'badge ' + (g === 1 ? 'ok' : g === 0 ? 'bad' : 'partly')}>${gradeLabel(g)} · ${fmtNum(p.points * g)}/${fmtNum(p.points)}</span>`}
+          </div>
+          <${Md} src=${p.stem} />
+          ${editable
+            ? html`<textarea class="work" rows="3" placeholder="Your answer or key steps (optional, kept for comparison when grading)" value=${notes[i] || ''} onInput=${(e) => setNote(i, e.target.value)}></textarea>`
+            : notes[i] && notes[i].trim() && html`<div class="your-work"><div class="label">Your work</div><pre>${notes[i]}</pre></div>`}
+          ${mode === 'quiz' && !shown[i] && html`<button class="btn small" onClick=${() => reveal(i)}>Show model solution</button>`}
+          ${showSol && html`<div class="solution"><div class="label">Model solution</div><${Md} src=${p.solution} /></div>`}
+          ${(mode === 'grade' || (mode === 'quiz' && shown[i])) && html`<${GradeButtons} value=${g} points=${p.points} onGrade=${(v) => setGrade(i, v)} />`}
+        </div>`;
+      })}
+    </div>`;
+  }
+
   // ---- running a session --------------------------------------------------
   function Runner({ st, id, reload }) {
     const orig = st.sessions.find((s) => s.id === id);
@@ -530,11 +586,19 @@
 
     if (!orig) return html`<div class="card">This session no longer exists. <a href="#/">Back to dashboard</a></div>`;
     if (orig.status === 'done') { setTimeout(() => go('#/results/' + id)); return html`<p>Loading…</p>`; }
+    if (orig.status === 'grading') { setTimeout(() => go('#/grade/' + id)); return html`<p>Loading…</p>`; }
 
     const n = s.questionIds.length;
     const qid = s.questionIds[idx];
     const q = qById[qid];
-    const revealed = !isExam && !!(s.revealed && s.revealed[qid]);
+    const written = E.isWritten(q);
+    const revealed = !isExam && !written && !!(s.revealed && s.revealed[qid]);
+    // A question counts as answered: MC — a choice made (and checked, in a quiz); written — worked (exam) or fully graded (quiz).
+    const isAnswered = (x) => {
+      const qq = qById[x];
+      if (E.isWritten(qq)) return isExam ? E.writtenAttempted(s, x) : E.writtenGrades(s, qq).every((g) => g != null);
+      return !!s.answers[x] && (isExam || !!(s.revealed && s.revealed[x]));
+    };
 
     function withTime(cur) {
       const id_ = cur.questionIds[idx];
@@ -558,26 +622,30 @@
     async function submit(auto) {
       if (submitting.current) return;
       let cur = s;
+      const hasWritten = cur.questionIds.some((x) => E.isWritten(qById[x]));
       if (!auto) {
         if (isExam) {
-          const un = cur.questionIds.filter((x) => !cur.answers[x]).length;
-          if (!confirm('Submit this exam?' + (un ? `\n\n${un} question(s) are unanswered.` : ''))) return;
+          const un = cur.questionIds.filter((x) => !isAnswered(x)).length;
+          if (!confirm('Submit this exam?' + (un ? `\n\n${un} question(s) are unanswered.` : '') + (hasWritten ? '\n\nNext you will self-grade the written questions against the model solutions.' : ''))) return;
         } else if (!confirm('End this quiz?')) return;
       }
       submitting.current = true;
       cur = withTime(cur);
+      if (isExam && hasWritten) {
+        // Written answers are graded by you against the model solutions before the exam is scored.
+        cur = { ...cur, status: 'grading', submittedAt: Date.now() };
+        await db.put('sessions', cur);
+        await reload();
+        go('#/grade/' + cur.id);
+        return;
+      }
       if (!isExam) {
         const ans = {};
         for (const x of cur.questionIds) if (cur.revealed && cur.revealed[x]) ans[x] = cur.answers[x];
         cur = { ...cur, answers: ans };
       }
       const r = E.finishSession({ session: cur, exam: st.exam, questionsById: qById, profile: st.profile, s: st.settings });
-      await db.put('sessions', r.session);
-      if (r.attempts.length) await db.bulkPut('attempts', r.attempts);
-      if (r.qUpdates.length) await db.bulkPut('questions', r.qUpdates);
-      await db.put('kv', { key: 'profile:' + st.examId, value: r.profile });
-      await reload();
-      go('#/results/' + cur.id);
+      await saveFinished(st, r, reload);
     }
     async function discard() {
       if (!confirm('Discard this session? Nothing from it will be saved.')) return;
@@ -588,7 +656,8 @@
     }
 
     const remaining = isExam ? (s.deadline - now) / 1000 : 0;
-    const answeredCount = s.questionIds.filter((x) => s.answers[x] && (isExam || (s.revealed && s.revealed[x]))).length;
+    const answeredCount = s.questionIds.filter(isAnswered).length;
+    const setAttempted = (v) => setS((cur) => ({ ...cur, work: { ...cur.work, [qid]: { ...((cur.work && cur.work[qid]) || {}), attempted: v } } }));
     const hasRefs = (st.exam.references || []).length > 0;
 
     return html`<div class=${showRef ? 'with-ref' : ''}>
@@ -607,6 +676,21 @@
         ${q ? html`
           <div class="q-meta muted small">${q.source || q.id} · ${q.topics.map((t) => topicName(st.exam, t)).join(', ')}${!isExam ? ` · difficulty ${q.rating.toFixed(1)}` : ''}</div>
           ${q.figure && html`<img class="figure" src=${q.figure} alt="Figure" />`}
+          ${written ? html`
+            <div class="written-note">
+              <strong>Written answer · ${fmtNum(E.totalPoints(q))} points.</strong>
+              ${isExam
+                ? ' Work each part on paper or in the boxes below. After you submit, you will grade yourself against the model solutions.'
+                : ' Work a part, then show its model solution and grade yourself.'}
+              ${q.excel && html` <span class="tag warn">Excel question: work it in a spreadsheet</span>`}
+            </div>
+            <${Md} src=${q.stem} />
+            <${WrittenParts} q=${q} s=${s} setS=${setS} mode=${isExam ? 'answer' : 'quiz'} />
+            ${isExam && html`<label class="small attempted"><input type="checkbox" checked=${!!((s.work && s.work[qid]) || {}).attempted} onChange=${(e) => setAttempted(e.target.checked)} /> I answered this question (on paper or here)</label>`}
+            ${!isExam && E.writtenGrades(s, q).every((g) => g != null) && html`
+              <div class=${'feedback ' + (E.writtenScore(q, E.writtenGrades(s, q)) >= 0.5 ? 'ok' : 'bad')}>
+                You gave yourself ${fmtNum(E.writtenScore(q, E.writtenGrades(s, q)) * E.totalPoints(q))} of ${fmtNum(E.totalPoints(q))} points.</div>`}
+          ` : html`
           <${Md} src=${q.stem} />
           <div class="choices">
             ${q.choices.map((c, i) => {
@@ -624,6 +708,7 @@
           ${revealed && html`
             <div class=${'feedback ' + (s.answers[qid] === q.answer ? 'ok' : 'bad')}>${s.answers[qid] === q.answer ? 'Correct!' : `Not quite. The answer is ${q.answer}.`}</div>
             <div class="solution"><h4>Solution</h4><${Md} src=${q.solution || '_No solution provided._'} /></div>`}
+          `}
         ` : html`<p>This question has been deleted from the bank.</p>`}
       </div>
 
@@ -631,7 +716,7 @@
         <button class="btn" disabled=${idx === 0} onClick=${() => goTo(idx - 1)}>← Previous</button>
         <button class=${'btn' + (revealed ? ' primary' : '')} disabled=${idx === n - 1} onClick=${() => goTo(idx + 1)}>Next →</button>
         <div class="spacer"></div>
-        <span class="muted small">Keys: A–E choose · ← → move${!isExam ? ' · Enter checks' : ''}</span>
+        <span class="muted small">${written ? 'Keys: ← → move' : `Keys: A–E choose · ← → move${!isExam ? ' · Enter checks' : ''}`}</span>
         <button class="btn ghost" onClick=${discard}>Discard</button>
       </div>
 
@@ -639,13 +724,79 @@
         <div class="navgrid">${s.questionIds.map((x, i) => {
           let c = 'nav';
           if (i === idx) c += ' cur';
-          if (isExam && s.answers[x]) c += ' answered';
-          if (!isExam && s.revealed && s.revealed[x]) c += s.answers[x] === (qById[x] || {}).answer ? ' ok' : ' bad';
+          const qq = qById[x];
+          if (isExam && isAnswered(x)) c += ' answered';
+          if (!isExam && isAnswered(x)) {
+            const ok = E.isWritten(qq) ? E.writtenScore(qq, E.writtenGrades(s, qq)) >= 0.5 : s.answers[x] === (qq || {}).answer;
+            c += ok ? ' ok' : ' bad';
+          }
           if (s.flagged[x]) c += ' flag';
           return html`<button class=${c} onClick=${() => goTo(i)}>${i + 1}</button>`;
         })}</div>
       </div>
     </div>`;
+  }
+
+  // ---- self-grading after an exam with written questions --------------------
+  async function saveFinished(st, r, reload) {
+    await db.put('sessions', r.session);
+    if (r.attempts.length) await db.bulkPut('attempts', r.attempts);
+    if (r.qUpdates.length) await db.bulkPut('questions', r.qUpdates);
+    await db.put('kv', { key: 'profile:' + st.examId, value: r.profile });
+    await reload();
+    go('#/results/' + r.session.id);
+  }
+
+  function Grader({ st, id, reload }) {
+    const orig = st.sessions.find((x) => x.id === id);
+    const [s, setS] = useState(orig);
+    const busy = useRef(false);
+    const qById = useMemo(() => Object.fromEntries(st.questions.map((q) => [q.id, q])), [st.questions]);
+    useEffect(() => { if (s && s.status === 'grading' && !busy.current) db.put('sessions', s); }, [s]);
+
+    if (!orig) return html`<div class="card">This session no longer exists. <a href="#/">Back to dashboard</a></div>`;
+    if (orig.status === 'done') { setTimeout(() => go('#/results/' + id)); return html`<p>Loading…</p>`; }
+    if (orig.status === 'active') { setTimeout(() => go('#/session/' + id)); return html`<p>Loading…</p>`; }
+
+    const writtenIds = s.questionIds.filter((x) => E.isWritten(qById[x]));
+    const mcCount = s.questionIds.length - writtenIds.length;
+    const totalParts = writtenIds.reduce((a, x) => a + qById[x].parts.length, 0);
+    const left = E.ungradedParts(s, qById);
+
+    async function finish() {
+      if (busy.current) return;
+      if (left && !confirm(`${left} part(s) are not graded yet. Count them as missed and finish?`)) return;
+      busy.current = true;
+      const r = E.finishSession({ session: s, exam: st.exam, questionsById: qById, profile: st.profile, s: st.settings });
+      await saveFinished(st, r, reload);
+    }
+
+    return html`
+      <div class="card runner-top row">
+        <div><strong>Self-grading</strong>
+          <span class="muted"> · ${totalParts - left} of ${totalParts} parts graded${mcCount ? ` · ${mcCount} multiple-choice question${mcCount === 1 ? '' : 's'} graded automatically` : ''}</span></div>
+        <div class="spacer"></div>
+        <button class="btn primary" onClick=${finish}>Finish grading</button>
+      </div>
+      <div class="alert">Compare each part with the model solution and grade yourself honestly: <strong>Got it</strong> earns the part's points, <strong>Partly</strong> half, <strong>Missed</strong> none. Your score and level are calculated when you finish.</div>
+      ${writtenIds.map((x) => {
+        const q = qById[x];
+        const num = s.questionIds.indexOf(x) + 1;
+        const grades = E.writtenGrades(s, q);
+        const earned = E.writtenScore(q, grades) * E.totalPoints(q);
+        return html`<div class="card question">
+          <div class="row small q-meta">
+            <strong>Question ${num}</strong>
+            <span class="muted">${q.source || q.id} · ${topicName(st.exam, q.topics[0])}</span>
+            <div class="spacer"></div>
+            <span class="tag">${fmtNum(earned)} / ${fmtNum(E.totalPoints(q))} points so far</span>
+          </div>
+          ${!E.writtenAttempted(s, x) && html`<p class="muted small">You didn't mark this question as answered.</p>`}
+          <${Md} src=${q.stem} />
+          <${WrittenParts} q=${q} s=${s} setS=${setS} mode="grade" />
+        </div>`;
+      })}
+      <div class="row gap"><div class="spacer"></div><button class="btn primary lg" onClick=${finish}>Finish grading and see results</button></div>`;
   }
 
   // ---- results ------------------------------------------------------------
@@ -660,15 +811,20 @@
     const atts = st.attempts.filter((a) => a.sessionId === id);
     const byQ = Object.fromEntries(atts.map((a) => [a.questionId, a]));
     const ids = s.questionIds.filter((x) => byQ[x]);
-    const shown = ids.filter((x) => !onlyWrong || !byQ[x].correct);
+    const shown = ids.filter((x) => !onlyWrong || E.attemptScore(byQ[x]) < 1);
     const usedSec = Object.values(s.timeSpent || {}).reduce((a, b) => a + b, 0);
+    const hasWritten = ids.some((x) => E.isWritten(qById[x]));
+    // Points view (written questions carry several points each; MC questions count 1).
+    const ptsOf = (x) => (E.isWritten(qById[x]) ? E.totalPoints(qById[x]) : 1);
+    const earnedPts = ids.reduce((a, x) => a + E.attemptScore(byQ[x]) * ptsOf(x), 0);
+    const totalPts = ids.reduce((a, x) => a + ptsOf(x), 0);
 
     const byTopic = {};
     for (const x of ids) {
       const q = qById[x]; if (!q) continue;
       const t = q.topics[0];
       byTopic[t] = byTopic[t] || { c: 0, n: 0 };
-      byTopic[t].n++; if (byQ[x].correct) byTopic[t].c++;
+      byTopic[t].n++; byTopic[t].c += E.attemptScore(byQ[x]);
     }
 
     return html`
@@ -676,7 +832,7 @@
         <div class="card center">
           <div class="label">${s.kind === 'exam' ? (s.custom ? 'Custom exam' : 'Exam') : 'Quiz'} score</div>
           <div class="big">${fmtPct(s.scorePct)}</div>
-          <div class="muted small">${s.correct} of ${s.total} correct · ${fmtDur(usedSec)} used</div>
+          <div class="muted small">${hasWritten ? `${fmtNum(earnedPts)} of ${fmtNum(totalPts)} points (self-graded)` : `${s.correct} of ${s.total} correct`} · ${fmtDur(usedSec)} used</div>
         </div>
         ${s.kind === 'exam' && html`<div class="card center level-card">
           <div class="label">Level</div>
@@ -688,7 +844,7 @@
         </div>`}
         <div class="card">
           <div class="label">By topic</div>
-          ${Object.entries(byTopic).map(([t, v]) => html`<div class="row small"><span>${topicName(st.exam, t)}</span><div class="spacer"></div><span>${v.c}/${v.n}</span></div>`)}
+          ${Object.entries(byTopic).map(([t, v]) => html`<div class="row small"><span>${topicName(st.exam, t)}</span><div class="spacer"></div><span>${fmtNum(v.c)}/${v.n}</span></div>`)}
         </div>
       </div>
       <div class="row gap">
@@ -701,6 +857,22 @@
         const num = s.questionIds.indexOf(x) + 1;
         if (!q) return html`<div class="card muted">Question ${num} was deleted.</div>`;
         const isOpen = open[x] ?? !a.correct;
+        if (E.isWritten(q)) {
+          const sc = E.attemptScore(a);
+          const view = { ...s, grades: { ...s.grades, [x]: a.partGrades || (s.grades || {})[x] } };
+          return html`<div class=${'card review ' + (sc >= 0.75 ? 'ok' : sc >= 0.25 ? 'partly' : 'bad')}>
+            <div class="row small">
+              <strong>${num}.</strong>
+              <span class=${'badge ' + (sc >= 0.75 ? 'ok' : sc >= 0.25 ? 'partly' : 'bad')}>${fmtNum(sc * E.totalPoints(q))} / ${fmtNum(E.totalPoints(q))} points</span>
+              <span class="muted">${q.source || q.id} · ${topicName(st.exam, q.topics[0])} · difficulty ${q.rating.toFixed(1)} · ${fmtDur(a.seconds)}${a.flagged ? ' · ★ flagged' : ''}</span>
+            </div>
+            <${Md} src=${q.stem} />
+            ${isOpen
+              ? html`<${WrittenParts} q=${q} s=${view} setS=${() => {}} mode="review" />`
+              : html`<div class="part-summary">${q.parts.map((p, i) => { const g = (a.partGrades || [])[i]; return html`<span class=${'badge ' + (g === 1 ? 'ok' : g === 0.5 ? 'partly' : 'bad')}>${p.label} ${g == null ? 'not graded' : gradeLabel(g)}</span>`; })}</div>`}
+            <button class="btn ghost small" onClick=${() => setOpen({ ...open, [x]: !isOpen })}>${isOpen ? 'Hide parts and solutions' : 'Show parts and solutions'}</button>
+          </div>`;
+        }
         return html`<div class=${'card review ' + (a.correct ? 'ok' : 'bad')}>
           <div class="row small">
             <strong>${num}.</strong>
@@ -731,7 +903,7 @@
     const restoreRef = useRef(null);
     const stats = useMemo(() => {
       const m = {};
-      for (const a of attempts) { if (!a.answer) continue; const x = (m[a.questionId] = m[a.questionId] || { n: 0, c: 0 }); x.n++; if (a.correct) x.c++; }
+      for (const a of attempts) { if (!a.answer) continue; const x = (m[a.questionId] = m[a.questionId] || { n: 0, c: 0 }); x.n++; x.c += E.attemptScore(a); }
       return m;
     }, [attempts]);
     const needle = text.trim().toLowerCase();
@@ -810,10 +982,10 @@
             const r = stats[q.id];
             return html`<tr>
               <td class="nowrap">${q.source || q.id}${q.needsReview ? html` <span class="tag warn">check</span>` : ''}</td>
-              <td class="snippet">${App.plainText(q.stem, 110)}</td>
+              <td class="snippet">${E.isWritten(q) ? html`<span class="tag">written</span> ` : ''}${App.plainText(q.stem || (q.parts && q.parts[0] && q.parts[0].stem), 110)}</td>
               <td class="topic-cell">${q.topics.map((t) => topicName(exam, t)).join(', ')}</td>
               <td class="nowrap">${q.rating.toFixed(1)} <span class="muted">(${q.difficulty})</span></td>
-              <td class="nowrap">${r ? `${r.c}/${r.n}` : html`<span class="muted">—</span>`}</td>
+              <td class="nowrap">${r ? `${fmtNum(r.c)}/${r.n}` : html`<span class="muted">—</span>`}</td>
               <td class="nowrap"><a href=${'#/bank/edit/' + encodeURIComponent(q.id)}>Edit</a> · <a href="javascript:void 0" onClick=${() => onDelete(q)}>Delete</a></td>
             </tr>`;
           })}</tbody>
@@ -836,13 +1008,17 @@
   function Editor({ st, id, reload }) {
     const { exam } = st;
     const existing = id !== 'new' && st.questions.find((q) => q.id === decodeURIComponent(id));
+    const blankPart = (i) => ({ label: `(${String.fromCharCode(97 + i)})`, points: 2, stem: '', solution: '' });
     const [f, setF] = useState(() => existing
-      ? { ...existing, choices: [...existing.choices] }
-      : { id: '', source: 'My question', topics: [exam.topics[0].id], difficulty: 5, rating: null, stem: '', choices: ['', '', '', '', ''], answer: 'A', solution: '' });
+      ? { ...existing, type: existing.type || 'choice', choices: [...(existing.choices || [])], parts: (existing.parts || []).map((p) => ({ ...p })) }
+      : { id: '', type: 'choice', source: 'My question', topics: [exam.topics[0].id], difficulty: 5, rating: null, stem: '', choices: ['', '', '', '', ''], answer: 'A', solution: '', parts: [blankPart(0)], excel: false });
     const [errs, setErrs] = useState([]);
     const set = (k, v) => setF({ ...f, [k]: v });
     const setChoice = (i, v) => { const c = [...f.choices]; c[i] = v; set('choices', c); };
+    const setPart = (i, k, v) => set('parts', f.parts.map((p, j) => (j === i ? { ...p, [k]: k === 'points' ? Number(v) : v } : p)));
     const toggleTopic = (t) => set('topics', f.topics.includes(t) ? f.topics.filter((x) => x !== t) : [...f.topics, t]);
+    const written = f.type === 'written';
+    const setType = (t) => setF({ ...f, type: t, parts: f.parts && f.parts.length ? f.parts : [blankPart(0)], choices: f.choices && f.choices.length ? f.choices : ['', '', '', '', ''] });
 
     if (id !== 'new' && !existing) return html`<div class="card">Question not found. <a href="#/bank">Back</a></div>`;
 
@@ -878,27 +1054,58 @@
           </div>
           <h4>Topics <span class="muted small">(first checked = main topic)</span></h4>
           <div class="chips">${exam.topics.map((t) => html`<label class=${'chip' + (f.topics.includes(t.id) ? ' on' : '')}><input type="checkbox" checked=${f.topics.includes(t.id)} onChange=${() => toggleTopic(t.id)} />${t.name}</label>`)}</div>
-          <label class="block">Question<textarea rows="7" value=${f.stem} onInput=${(e) => set('stem', e.target.value)}></textarea></label>
-          ${f.choices.map((c, i) => html`<div class="choice-edit">
-            <label class=${'radio' + (f.answer === L[i] ? ' on' : '')}><input type="radio" name="ans" checked=${f.answer === L[i]} onChange=${() => set('answer', L[i])} />${L[i]}</label>
-            <input class="grow" value=${c} onInput=${(e) => setChoice(i, e.target.value)} />
-          </div>`)}
-          <div class="row gap small">
-            ${f.choices.length < 6 && html`<a href="javascript:void 0" onClick=${() => set('choices', [...f.choices, ''])}>+ add choice</a>`}
-            ${f.choices.length > 2 && html`<a href="javascript:void 0" onClick=${() => set('choices', f.choices.slice(0, -1))}>− remove last</a>`}
-            <span class="muted">Select the radio button next to the correct answer.</span>
+          <h4>Question type</h4>
+          <div class="seg">
+            <button class=${!written ? 'on' : ''} onClick=${() => setType('choice')}>Multiple choice</button>
+            <button class=${written ? 'on' : ''} onClick=${() => setType('written')}>Written answer (self-graded)</button>
           </div>
-          <label class="block">Solution<textarea rows="7" value=${f.solution} onInput=${(e) => set('solution', e.target.value)}></textarea></label>
+          <label class="block">${written ? 'Case text (shown before the parts; optional)' : 'Question'}<textarea rows="7" value=${f.stem} onInput=${(e) => set('stem', e.target.value)}></textarea></label>
+          ${written ? html`
+            ${f.parts.map((p, i) => html`<div class="part part-edit">
+              <div class="form-grid">
+                <label>Label <input value=${p.label} onInput=${(e) => setPart(i, 'label', e.target.value)} /></label>
+                <label>Points <input type="number" min="0.5" step="0.5" value=${p.points} onInput=${(e) => setPart(i, 'points', e.target.value)} /></label>
+              </div>
+              <label class="block">Part text<textarea rows="4" value=${p.stem} onInput=${(e) => setPart(i, 'stem', e.target.value)}></textarea></label>
+              <label class="block">Model solution<textarea rows="5" value=${p.solution} onInput=${(e) => setPart(i, 'solution', e.target.value)}></textarea></label>
+            </div>`)}
+            <div class="row gap small">
+              <a href="javascript:void 0" onClick=${() => set('parts', [...f.parts, blankPart(f.parts.length)])}>+ add part</a>
+              ${f.parts.length > 1 && html`<a href="javascript:void 0" onClick=${() => set('parts', f.parts.slice(0, -1))}>− remove last part</a>`}
+              <span class="muted">Total: ${fmtNum(f.parts.reduce((a, p) => a + (Number(p.points) || 0), 0))} points</span>
+            </div>
+            <label class="small"><input type="checkbox" checked=${!!f.excel} onChange=${(e) => set('excel', e.target.checked)} /> Excel question (worked in a spreadsheet)</label>
+          ` : html`
+            ${f.choices.map((c, i) => html`<div class="choice-edit">
+              <label class=${'radio' + (f.answer === L[i] ? ' on' : '')}><input type="radio" name="ans" checked=${f.answer === L[i]} onChange=${() => set('answer', L[i])} />${L[i]}</label>
+              <input class="grow" value=${c} onInput=${(e) => setChoice(i, e.target.value)} />
+            </div>`)}
+            <div class="row gap small">
+              ${f.choices.length < 6 && html`<a href="javascript:void 0" onClick=${() => set('choices', [...f.choices, ''])}>+ add choice</a>`}
+              ${f.choices.length > 2 && html`<a href="javascript:void 0" onClick=${() => set('choices', f.choices.slice(0, -1))}>− remove last</a>`}
+              <span class="muted">Select the radio button next to the correct answer.</span>
+            </div>
+            <label class="block">Solution<textarea rows="7" value=${f.solution} onInput=${(e) => set('solution', e.target.value)}></textarea></label>
+          `}
           <label class="small"><input type="checkbox" checked=${!!f.needsReview} onChange=${(e) => set('needsReview', e.target.checked)} /> Needs review (shows a "check" tag in the list)</label>
           ${errs.length > 0 && html`<div class="msg bad">${errs.map((x) => html`<div>• ${x}</div>`)}</div>`}
           <div class="row gap"><button class="btn primary" onClick=${save}>Save</button><a class="btn" href="#/bank">Cancel</a></div>
         </div>
         <div class="card preview">
           <div class="label">Preview</div>
-          <${Md} src=${f.stem || '_Your question will appear here._'} />
-          <div class="choices static">${f.choices.map((c, i) => html`<div class=${'choice' + (f.answer === letters[i] ? ' correct' : '')}><span class="letter">${letters[i]}</span><${Md} src=${c} inline /></div>`)}</div>
-          <h4>Solution</h4>
-          <${Md} src=${f.solution} />
+          ${written ? html`
+            <${Md} src=${f.stem} />
+            ${f.parts.map((p) => html`<div class="part">
+              <div class="part-head"><strong>${p.label}</strong><span class="tag">${fmtNum(Number(p.points) || 0)} pts</span></div>
+              <${Md} src=${p.stem || '_Part text._'} />
+              <div class="solution"><div class="label">Model solution</div><${Md} src=${p.solution} /></div>
+            </div>`)}
+          ` : html`
+            <${Md} src=${f.stem || '_Your question will appear here._'} />
+            <div class="choices static">${f.choices.map((c, i) => html`<div class=${'choice' + (f.answer === letters[i] ? ' correct' : '')}><span class="letter">${letters[i]}</span><${Md} src=${c} inline /></div>`)}</div>
+            <h4>Solution</h4>
+            <${Md} src=${f.solution} />
+          `}
         </div>
       </div>`;
   }

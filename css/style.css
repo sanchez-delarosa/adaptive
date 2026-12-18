@@ -301,10 +301,34 @@ button.choice:hover:not(:disabled) { border-color: #80b0f9; background: #f7faff;
 .nav.cur { background: #d6e4fd; border-color: #8fb3f6; color: #1d4fa8; box-shadow: 0 0 0 2px #bcd3fb; }
 .nav.flag::after { content: ""; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--warning); border: 2px solid #fff; }
 
+/* ---- written-answer questions ---- */
+.written-note { background: var(--solid); border-radius: var(--radius); padding: .7rem 1rem; font-size: .88rem; margin-bottom: 14px; color: var(--heading); }
+.parts { display: flex; flex-direction: column; gap: 14px; margin: 16px 0; }
+.part { border: 1px solid #d4dae3; border-radius: var(--radius); padding: 1rem 1.15rem; background: #fff; }
+.part.graded.g-ok { border-left: 4px solid var(--success); }
+.part.graded.g-partly { border-left: 4px solid var(--warning); }
+.part.graded.g-bad { border-left: 4px solid var(--danger); }
+.part-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; color: var(--heading); }
+.part .solution { margin-top: 12px; }
+textarea.work { margin-top: 8px; font-family: inherit; font-size: .9rem; background: #fcfdff; }
+.your-work { margin-top: 10px; background: var(--solid); border-radius: var(--radius); padding: .6rem .9rem; }
+.your-work pre { margin: 4px 0 0; white-space: pre-wrap; font: inherit; font-size: .88rem; color: var(--dark); }
+.grade-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.grade-btn { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; padding: .45rem .9rem; border-radius: var(--radius); border: 1px solid var(--border-input); background: #fff; font: inherit; font-size: .85rem; font-weight: 500; cursor: pointer; color: var(--dark); min-width: 86px; }
+.grade-btn .grade-pts { font-size: .72rem; color: var(--muted); font-weight: 400; }
+.grade-btn.ok:hover, .grade-btn.ok.on { background: var(--success-soft); border-color: #7fd6b4; color: #00744a; }
+.grade-btn.partly:hover, .grade-btn.partly.on { background: var(--warning-soft); border-color: #f3d18c; color: #8a5a00; }
+.grade-btn.bad:hover, .grade-btn.bad.on { background: var(--danger-soft); border-color: #f5a99f; color: #a10f00; }
+.grade-btn.on { box-shadow: 0 0 0 2px currentColor inset; }
+.attempted { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; }
+.part-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+
 /* ---- results ---- */
 .review { border-left: 4px solid transparent; }
 .review.ok { border-left-color: var(--success); }
 .review.bad { border-left-color: var(--danger); }
+.review.partly { border-left-color: var(--warning); }
+.badge.partly { background: var(--warning-soft); color: #8a5a00; }
 .badge { font-size: .72rem; font-weight: 600; padding: 2px 8px; border-radius: var(--radius); }
 .badge.ok { background: var(--success-soft); color: #00744a; }
 .badge.bad { background: var(--danger-soft); color: #a10f00; }

@@ -152,22 +152,39 @@ App.engine = (function () {
     for (const qid of ids) {
       const q = questionsById[qid];
       if (!q) continue;
-      const ans = session.answers[qid] || null;
-      if (session.kind === 'quiz' && !ans) continue; // unanswered quiz questions are simply skipped
       const secs = Math.round((session.timeSpent && session.timeSpent[qid]) || 0);
-      const ok = ans !== null && ans === q.answer;
-      if (ans) {
+      let ans, attempted, score, partGrades;
+      if (isWritten(q)) {
+        // Self-graded written question: score = graded points / total points.
+        partGrades = writtenGrades(session, q);
+        const graded = partGrades.some((g) => g != null);
+        attempted = writtenAttempted(session, qid) || partGrades.some((g) => g > 0);
+        if (session.kind === 'quiz' && !graded) continue; // only parts you graded count in a quiz
+        score = writtenScore(q, partGrades);
+        ans = attempted || graded ? 'written' : null;
+      } else {
+        ans = session.answers[qid] || null;
+        if (session.kind === 'quiz' && !ans) continue; // unanswered quiz questions are simply skipped
+        attempted = !!ans;
+        score = ans !== null && ans === q.answer ? 1 : 0;
+      }
+      if (attempted) {
         answered++;
-        const y = ok ? (secs > s.slowFactor * expSec ? 0.8 : 1) : 0;
+        const y = isWritten(q) ? score : score === 1 ? (secs > s.slowFactor * expSec ? 0.8 : 1) : 0;
         const p = pCorrect(ability, q.rating, s);
         const k = Math.max(0.15, s.ratingK / (1 + 0.3 * (q.ratingN || 0)));
         qUpdates.push({ ...q, rating: round(clamp(q.rating - k * (y - p), 0, 10), 2), ratingN: (q.ratingN || 0) + 1 });
         ability = clamp(ability + s.abilityK * (y - p), 0, 10);
       }
-      if (ok) correct++;
-      attempts.push({ id: uid(), sessionId: session.id, examId: session.examId, questionId: qid, kind: session.kind, answer: ans, correct: ok, seconds: secs, flagged: !!(session.flagged && session.flagged[qid]), at: now });
+      correct += score;
+      attempts.push({
+        id: uid(), sessionId: session.id, examId: session.examId, questionId: qid, kind: session.kind,
+        answer: ans, correct: score >= 0.5, score: round(score, 4), partGrades,
+        seconds: secs, flagged: !!(session.flagged && session.flagged[qid]), at: now,
+      });
     }
 
+    correct = round(correct, 2);
     const total = session.kind === 'quiz' ? attempts.length : n;
     const scorePct = total ? round((correct / total) * 100, 1) : 0;
     const out = { ...session, status: 'done', finishedAt: now, correct, total, answered, scorePct, counted: false };
@@ -199,7 +216,8 @@ App.engine = (function () {
       const q = qById[a.questionId];
       if (!q) continue;
       const w = Math.pow(0.5, (now - a.at) / 864e5 / 21) * (0.6 + q.rating / 10);
-      for (const t of q.topics) { const p = per[t]; if (!p) continue; p.w += w; p.wy += a.correct ? w : 0; p.seen.add(q.id); }
+      const y = attemptScore(a);
+      for (const t of q.topics) { const p = per[t]; if (!p) continue; p.w += w; p.wy += y * w; p.seen.add(q.id); }
     }
     const topics = exam.topics.map((t) => {
       const p = per[t.id];
@@ -212,17 +230,52 @@ App.engine = (function () {
     return { overall, topics };
   }
 
+  // ---- Written-answer questions ------------------------------------------
+  // A written question has a case stem plus parts [{label, points, stem, solution}]. You self-grade
+  // each part: 1 = got it, 0.5 = partly, 0 = missed. Its score is the graded share of its points.
+  const GRADES = [
+    { value: 1, label: 'Got it', cls: 'ok' },
+    { value: 0.5, label: 'Partly', cls: 'partly' },
+    { value: 0, label: 'Missed', cls: 'bad' },
+  ];
+  const isWritten = (q) => q && q.type === 'written';
+  const writtenGrades = (session, q) => q.parts.map((_, i) => {
+    const g = session.grades && session.grades[q.id] && session.grades[q.id][i];
+    return g === undefined || g === null ? null : Number(g);
+  });
+  const totalPoints = (q) => q.parts.reduce((a, p) => a + p.points, 0);
+  const writtenScore = (q, grades) => {
+    const tot = totalPoints(q);
+    return tot ? q.parts.reduce((a, p, i) => a + p.points * (grades[i] || 0), 0) / tot : 0;
+  };
+  function writtenAttempted(session, qid) {
+    const w = session.work && session.work[qid];
+    return !!(w && (w.attempted || (w.notes || []).some((t) => t && t.trim())));
+  }
+  // Questions in a session still waiting for a self-grade on at least one part.
+  function ungradedParts(session, questionsById) {
+    let n = 0;
+    for (const qid of session.questionIds) {
+      const q = questionsById[qid];
+      if (isWritten(q)) n += writtenGrades(session, q).filter((g) => g == null).length;
+    }
+    return n;
+  }
+  const attemptScore = (a) => (a.score != null ? a.score : a.correct ? 1 : 0);
+
   // ---- Question import ----------------------------------------------------
   function normalizeQuestion(raw, examId, existing) {
     const diff = clamp(Number(raw.difficulty ?? 5) || 5, 0, 10);
-    const choices = (raw.choices || []).map((c) => String(c ?? '').trim());
+    const written = raw.type === 'written';
+    const choices = written ? [] : (raw.choices || []).map((c) => String(c ?? '').trim());
     while (choices.length && !choices[choices.length - 1]) choices.pop();
     let answer = raw.answer;
     if (typeof answer === 'number') answer = LETTERS[answer];
-    answer = String(answer || '').trim().toUpperCase();
-    return {
+    answer = written ? '' : String(answer || '').trim().toUpperCase();
+    const q = {
       id: String(raw.id || uid()),
       examId,
+      type: written ? 'written' : 'choice',
       source: String(raw.source || ''),
       topics: Array.isArray(raw.topics) ? raw.topics.map(String) : raw.topics ? [String(raw.topics)] : [],
       difficulty: diff,
@@ -236,14 +289,33 @@ App.engine = (function () {
       needsReview: !!raw.needsReview,
       createdAt: existing ? existing.createdAt : Date.now(),
     };
+    if (written) {
+      q.parts = (raw.parts || []).map((p, i) => ({
+        label: String((p && p.label) || `(${String.fromCharCode(97 + i)})`),
+        points: Number(p && p.points) || 0,
+        stem: String((p && p.stem) || ''),
+        solution: String((p && p.solution) || ''),
+      }));
+      q.excel = !!raw.excel;
+    }
+    return q;
   }
   function validateQuestion(q, exam) {
     const errs = [];
-    if (!q.stem.trim()) errs.push('empty stem');
-    if (q.choices.length < 2) errs.push('fewer than 2 choices');
-    if (q.choices.some((c) => !c)) errs.push('an empty choice');
-    const ai = LETTERS.indexOf(q.answer);
-    if (ai < 0 || ai >= q.choices.length) errs.push(`answer "${q.answer}" is not one of the choices`);
+    if (isWritten(q)) {
+      if (!q.parts.length) errs.push('no parts');
+      q.parts.forEach((p) => {
+        if (!p.stem.trim()) errs.push(`${p.label}: empty text`);
+        if (!p.solution.trim()) errs.push(`${p.label}: empty solution`);
+        if (!(p.points > 0)) errs.push(`${p.label}: points must be positive`);
+      });
+    } else {
+      if (!q.stem.trim()) errs.push('empty stem');
+      if (q.choices.length < 2) errs.push('fewer than 2 choices');
+      if (q.choices.some((c) => !c)) errs.push('an empty choice');
+      const ai = LETTERS.indexOf(q.answer);
+      if (ai < 0 || ai >= q.choices.length) errs.push(`answer "${q.answer}" is not one of the choices`);
+    }
     const unknown = q.topics.filter((t) => !exam.topics.some((x) => x.id === t));
     return { errs, unknown };
   }
@@ -271,5 +343,6 @@ App.engine = (function () {
     DEFAULT_SETTINGS, LETTERS, uid, round, clamp, primaryTopic, topicWeight,
     pCorrect, levelChange, generateExam, quizPool, buildQuiz, finishSession, mastery,
     normalizeQuestion, validateQuestion, parseQuestionFile, lastSeenMap,
+    GRADES, isWritten, writtenGrades, writtenScore, writtenAttempted, ungradedParts, totalPoints, attemptScore,
   };
 })();
