@@ -1,0 +1,19 @@
+# Question files are personal and may contain copyrighted material (e.g. SOA sample questions).
+# Keep them on your machine and load them with Questions → Import JSON.
+data/*
+!data/README.md
+!data/example-*.json
+
+# Backups downloaded from the app
+adaptive-backup-*.json
+questions-*.json
+
+# Local Claude Code settings
+.claude/
+
+# Editor / OS clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/

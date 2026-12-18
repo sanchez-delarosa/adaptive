@@ -1,0 +1,36 @@
+{
+  "format": "adaptive/questions@1",
+  "exam": "P",
+  "questions": [
+    {
+      "id": "example-p-01",
+      "source": "Example (original)",
+      "topics": ["general-probability"],
+      "difficulty": 4,
+      "stem": "A disease affects 2% of a population. A test detects the disease with probability 0.95 when it is present, and gives a false positive with probability 0.10 when it is absent.\n\nA randomly selected person tests positive. Calculate the probability that the person has the disease.",
+      "choices": ["0.10", "0.16", "0.19", "0.50", "0.95"],
+      "answer": "B",
+      "solution": "By Bayes' theorem,\n\n$$P[D \\mid +] = \\frac{0.02(0.95)}{0.02(0.95) + 0.98(0.10)} = \\frac{0.019}{0.117} \\approx 0.162$$"
+    },
+    {
+      "id": "example-p-02",
+      "source": "Example (original)",
+      "topics": ["univariate"],
+      "difficulty": 5,
+      "stem": "A loss $X$ is exponentially distributed with mean 1000. An insurance policy has a deductible of \\$500: it pays $X - 500$ when $X > 500$ and nothing otherwise.\n\nCalculate the expected payment per loss.",
+      "choices": ["393", "500", "607", "1000", "1107"],
+      "answer": "C",
+      "solution": "$$E[(X-500)_+] = \\int_{500}^{\\infty} P(X > x)\\,dx = \\int_{500}^{\\infty} e^{-x/1000}\\,dx = 1000e^{-0.5} \\approx 606.5$$"
+    },
+    {
+      "id": "example-p-03",
+      "source": "Example (original)",
+      "topics": ["multivariate"],
+      "difficulty": 4,
+      "stem": "An insurer has 100 independent claims, each with mean 50 and standard deviation 20.\n\nUsing the normal approximation, calculate the probability that the total of the claims exceeds 5300.",
+      "choices": ["0.0228", "0.0668", "0.1587", "0.3085", "0.5000"],
+      "answer": "B",
+      "solution": "The total $S$ has mean $100 \\cdot 50 = 5000$ and standard deviation $\\sqrt{100} \\cdot 20 = 200$.\n\n$$P(S > 5300) \\approx P\\left(Z > \\frac{5300 - 5000}{200}\\right) = P(Z > 1.5) = 1 - 0.9332 = 0.0668$$"
+    }
+  ]
+}

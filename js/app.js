@@ -1,0 +1,917 @@
+// User interface (Preact + htm, no build step).
+(function () {
+  const { html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = htmPreact;
+  const E = App.engine;
+  const db = App.db;
+  const L = E.LETTERS;
+
+  // ---- small helpers ------------------------------------------------------
+  const fmtPct = (x) => (Math.round(x * 10) / 10).toFixed(1) + '%';
+  const fmtDate = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const fmtDur = (sec) => {
+    sec = Math.max(0, Math.round(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+  };
+  const sign = (x) => (x > 0 ? '+' : '') + x.toFixed(2);
+  const topicName = (exam, id) => (exam.topics.find((t) => t.id === id) || { name: id }).name;
+  const go = (h) => { location.hash = h; };
+
+  function download(name, obj) {
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  function Md({ src, inline, cls }) {
+    const h = { __html: App.renderMd(src, !!inline) };
+    return inline
+      ? html`<span class=${'md ' + (cls || '')} dangerouslySetInnerHTML=${h}></span>`
+      : html`<div class=${'md ' + (cls || '')} dangerouslySetInnerHTML=${h}></div>`;
+  }
+
+  function useHash() {
+    const [h, setH] = useState(location.hash || '#/');
+    useEffect(() => {
+      const f = () => { setH(location.hash || '#/'); window.scrollTo(0, 0); };
+      addEventListener('hashchange', f);
+      return () => removeEventListener('hashchange', f);
+    }, []);
+    return h;
+  }
+  function parseHash(h) {
+    const raw = h.replace(/^#/, '');
+    const [p, q = ''] = raw.split('?');
+    return [p || '/', Object.fromEntries(new URLSearchParams(q))];
+  }
+
+  // ---- data loading -------------------------------------------------------
+  async function ensureBuiltins() {
+    for (const ex of App.builtinExams) {
+      const have = await db.get('exams', ex.id);
+      if (!have) await db.put('exams', ex);
+      else if (have.references === undefined && ex.references) await db.put('exams', { ...have, references: ex.references });
+    }
+  }
+  async function loadAll() {
+    await db.migrateLegacy();
+    await ensureBuiltins();
+    const exams = (await db.getAll('exams')).sort((a, b) => a.id.localeCompare(b.id));
+    let examId = (await db.get('kv', 'currentExam'))?.value;
+    if (!exams.find((e) => e.id === examId)) examId = exams[0].id;
+    const settings = Object.assign({}, E.DEFAULT_SETTINGS, (await db.get('kv', 'settings'))?.value);
+    const [qs, ss, as] = await Promise.all([db.getAll('questions'), db.getAll('sessions'), db.getAll('attempts')]);
+    const profile = (await db.get('kv', 'profile:' + examId))?.value || { level: settings.startLevel, ability: settings.startLevel };
+    return {
+      exams, examId, exam: exams.find((e) => e.id === examId), settings, profile,
+      questions: qs.filter((q) => q.examId === examId).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })),
+      sessions: ss.filter((s) => s.examId === examId).sort((a, b) => b.startedAt - a.startedAt),
+      attempts: as.filter((a) => a.examId === examId),
+    };
+  }
+
+  // ---- shell --------------------------------------------------------------
+  function Root() {
+    const [st, setSt] = useState(null);
+    const [err, setErr] = useState(null);
+    const hash = useHash();
+    const reload = useCallback(async () => {
+      try { setSt(await loadAll()); } catch (e) { console.error(e); setErr(String(e && e.message || e)); }
+    }, []);
+    useEffect(() => { reload(); }, []);
+
+    if (err) return html`<main class="wrap"><div class="card error">Something went wrong: ${err}</div></main>`;
+    if (!st) return html`<main class="wrap"><p>Loading…</p></main>`;
+
+    const [path, query] = parseHash(hash);
+    const parts = path.split('/').filter(Boolean);
+    const inSession = parts[0] === 'session';
+    let page;
+    if (parts[0] === 'session') page = html`<${Runner} key=${parts[1]} st=${st} id=${parts[1]} reload=${reload} />`;
+    else if (parts[0] === 'results') page = html`<${Results} key=${parts[1]} st=${st} id=${parts[1]} />`;
+    else if (parts[0] === 'exam') page = html`<${ExamSetup} st=${st} reload=${reload} />`;
+    else if (parts[0] === 'quiz') page = html`<${QuizSetup} st=${st} reload=${reload} query=${query} />`;
+    else if (parts[0] === 'bank' && parts[1] === 'edit') page = html`<${Editor} key=${parts[2]} st=${st} id=${parts[2]} reload=${reload} />`;
+    else if (parts[0] === 'bank') page = html`<${Bank} st=${st} reload=${reload} />`;
+    else if (parts[0] === 'settings') page = html`<${Settings} st=${st} reload=${reload} />`;
+    else page = html`<${Dashboard} st=${st} />`;
+
+    return html`
+      <${Header} st=${st} reload=${reload} locked=${inSession} current=${parts[0] || ''} />
+      <main class="wrap">${page}</main>`;
+  }
+
+  function Header({ st, reload, locked, current }) {
+    async function switchExam(e) {
+      await db.put('kv', { key: 'currentExam', value: e.target.value });
+      go('#/');
+      await reload();
+    }
+    const link = (href, label, key) => html`<a href=${href} class=${current === key ? 'active' : ''}>${label}</a>`;
+    return html`
+      <header class="top"><div class="wrap row">
+        <a class="brand" href="#/">Adaptive</a>
+        ${!locked && html`<nav>
+          ${link('#/', 'Dashboard', '')}${link('#/exam', 'Exam', 'exam')}${link('#/quiz', 'Quiz', 'quiz')}${link('#/bank', 'Questions', 'bank')}${link('#/settings', 'Settings', 'settings')}
+        </nav>`}
+        <div class="spacer"></div>
+        <select class="exam-select" value=${st.examId} onChange=${switchExam} disabled=${locked} title="Exam">
+          ${st.exams.map((e) => html`<option value=${e.id}>${e.name}</option>`)}
+        </select>
+      </div></header>`;
+  }
+
+  // ---- dashboard ----------------------------------------------------------
+  function Ring({ value }) {
+    const r = 52, c = 2 * Math.PI * r, frac = Math.max(0, Math.min(1, value / 10));
+    return html`<svg class="ring" viewBox="0 0 120 120" width="150" height="150">
+      <circle cx="60" cy="60" r=${r} class="ring-bg" />
+      <circle cx="60" cy="60" r=${r} class="ring-fg" stroke-dasharray=${c} stroke-dashoffset=${c * (1 - frac)} transform="rotate(-90 60 60)" />
+      <text x="60" y="69" text-anchor="middle" class="ring-text">${value.toFixed(2)}</text>
+    </svg>`;
+  }
+
+  function LevelChart({ sessions }) {
+    const pts = sessions.filter((s) => s.counted).sort((a, b) => a.finishedAt - b.finishedAt);
+    if (!pts.length) return html`<p class="muted">Your level history appears here after your first full exam.</p>`;
+    const vals = [pts[0].levelBefore, ...pts.map((s) => s.levelAfter)];
+    const W = 640, H = 200, P = 30;
+    const x = (i) => P + (vals.length === 1 ? 0 : (i * (W - 2 * P)) / (vals.length - 1));
+    const y = (v) => H - P - (v / 10) * (H - 2 * P);
+    return html`<svg viewBox=${`0 0 ${W} ${H}`} class="chart">
+      ${[0, 2, 4, 6, 8, 10].map((v) => html`<g><line x1=${P} x2=${W - P} y1=${y(v)} y2=${y(v)} class="grid" /><text x=${P - 8} y=${y(v) + 4} text-anchor="end" class="axis">${v}</text></g>`)}
+      <polyline points=${vals.map((v, i) => x(i) + ',' + y(v)).join(' ')} class="line" />
+      ${vals.map((v, i) => html`<circle cx=${x(i)} cy=${y(v)} r="4" class="dot"><title>${i === 0 ? 'Start' : 'Exam ' + i}: ${v.toFixed(2)}</title></circle>`)}
+    </svg>`;
+  }
+
+  function HistoryTable({ sessions }) {
+    if (!sessions.length) return html`<p class="muted">No exams yet.</p>`;
+    return html`<table class="tbl">
+      <thead><tr><th>Date</th><th>Difficulty</th><th>Score</th><th>Level</th><th></th></tr></thead>
+      <tbody>${sessions.map((s) => html`<tr>
+        <td>${fmtDate(s.finishedAt)}${s.custom ? html` <span class="tag">custom</span>` : ''}</td>
+        <td>${s.actualDifficulty.toFixed(1)}</td>
+        <td>${fmtPct(s.scorePct)} <span class="muted">(${s.correct}/${s.total})</span></td>
+        <td>${s.counted
+          ? html`${s.levelAfter.toFixed(2)} <span class=${s.levelDelta > 0 ? 'up' : s.levelDelta < 0 ? 'down' : 'muted'}>(${sign(s.levelDelta)})</span>`
+          : html`<span class="muted" title=${s.notCountedReason || ''}>N/A</span>`}</td>
+        <td><a href=${'#/results/' + s.id}>Review</a></td>
+      </tr>`)}</tbody></table>`;
+  }
+
+  function Dashboard({ st }) {
+    const { exam, profile, sessions, questions, attempts } = st;
+    const m = useMemo(() => E.mastery({ exam, questions, attempts }), [st]);
+    const active = sessions.find((s) => s.status === 'active');
+    const exams = sessions.filter((s) => s.kind === 'exam' && s.status === 'done');
+    const weakest = m.topics.filter((t) => t.pool && t.seen).sort((a, b) => a.score - b.score)[0];
+    const answered = attempts.filter((a) => a.answer).length;
+
+    if (!questions.length) return html`
+      <div class="card hero">
+        <h2>Welcome</h2>
+        <p>There are no questions for <strong>${exam.name}</strong> yet. This app doesn't include any: you bring your own. Import a question file (to try it out, use <code>data/example-p.json</code> from the project) or write questions yourself.</p>
+        <p class="muted small">Your questions and results are stored only in this browser. See CONVERTING.md in the project for turning PDFs into question files.</p>
+        <div class="row gap"><a class="btn primary" href="#/bank">Import questions</a><a class="btn" href="#/bank/edit/new">Write a question</a></div>
+      </div>`;
+
+    return html`
+      ${active && html`<div class="card notice row">
+        <div>You have an unfinished ${active.kind === 'exam' ? 'exam' : 'quiz'} from ${fmtDate(active.startedAt)}.</div>
+        <div class="spacer"></div><a class="btn primary" href=${'#/session/' + active.id}>Resume</a></div>`}
+      <div class="grid3">
+        <div class="card center">
+          <div class="label">Level</div>
+          <${Ring} value=${profile.level} />
+          <div class="muted small">Your next exam is built around difficulty ${profile.level.toFixed(1)}</div>
+        </div>
+        <div class="card center">
+          <div class="label">Mastery</div>
+          <div class="big">${m.overall}<span class="muted small"> / 100</span></div>
+          <div class="muted small">Practice rating ${profile.ability.toFixed(2)}</div>
+        </div>
+        <div class="card center">
+          <div class="label">Question bank</div>
+          <div class="big">${questions.length}</div>
+          <div class="muted small">${answered} answers recorded</div>
+        </div>
+      </div>
+      <div class="row gap">
+        <a class="btn primary" href="#/exam">Take an exam</a>
+        <a class="btn" href="#/quiz">Start a quiz</a>
+        ${weakest && html`<a class="btn" href=${'#/quiz?topic=' + weakest.id}>Drill weakest topic: ${weakest.name}</a>`}
+      </div>
+      <div class="card">
+        <h3>Mastery by topic</h3>
+        ${m.topics.map((t) => html`<div class="bar-row">
+          <div class="bar-label">${t.name}</div>
+          <div class="bar"><div class="fill" style=${'width:' + t.score + '%'}></div></div>
+          <div class="bar-val">${t.score}</div>
+          <div class="muted small bar-extra">${t.seen}/${t.pool} seen · ${t.seen ? Math.round(t.accuracy * 100) + '% weighted accuracy' : 'not started'}</div>
+        </div>`)}
+      </div>
+      <div class="card"><h3>Level history</h3><${LevelChart} sessions=${exams} /></div>
+      <div class="card"><h3>Exam history</h3><${HistoryTable} sessions=${exams} /></div>`;
+  }
+
+  // ---- starting sessions --------------------------------------------------
+  async function abandonActive(st) {
+    const active = st.sessions.find((s) => s.status === 'active');
+    if (!active) return true;
+    if (!confirm(`You have an unfinished ${active.kind}. Discard it and start a new one?`)) return false;
+    await db.del('sessions', active.id);
+    return true;
+  }
+
+  function ExamSetup({ st, reload }) {
+    const { exam, profile, questions, attempts, settings } = st;
+    const [custom, setCustom] = useState(false);
+    const [target, setTarget] = useState(Math.round(profile.level * 10) / 10);
+    const [n, setN] = useState(exam.numQuestions);
+    const count = Math.min(custom ? Number(n) || 1 : exam.numQuestions, questions.length);
+    const minutes = Math.round((exam.durationMin * count) / exam.numQuestions);
+
+    async function start() {
+      if (!questions.length) return alert('Import some questions first.');
+      if (!(await abandonActive(st))) return;
+      const tgt = custom ? Number(target) : profile.level;
+      const g = E.generateExam({ exam, questions, attempts, target: tgt, n: count });
+      const durationSec = Math.round((exam.durationMin * 60 * g.questionIds.length) / exam.numQuestions);
+      const s = {
+        id: E.uid(), examId: exam.id, kind: 'exam', custom, targetLevel: tgt, actualDifficulty: g.actualDifficulty,
+        questionIds: g.questionIds, answers: {}, flagged: {}, timeSpent: {},
+        startedAt: Date.now(), deadline: Date.now() + durationSec * 1000, durationSec, status: 'active',
+      };
+      await db.put('sessions', s);
+      await reload();
+      go('#/session/' + s.id);
+    }
+
+    return html`
+      <div class="card">
+        <h2>Practice exam</h2>
+        <div class="seg">
+          <button class=${!custom ? 'on' : ''} onClick=${() => setCustom(false)}>Adaptive exam (counts toward level)</button>
+          <button class=${custom ? 'on' : ''} onClick=${() => setCustom(true)}>Custom exam (doesn't count)</button>
+        </div>
+        ${!custom ? html`
+          <p>${count} questions · ${minutes} minutes · built around your level <strong>${profile.level.toFixed(2)}</strong>, following the ${exam.name} syllabus weights.</p>
+          <ul class="rules">
+            <li>Score above <strong>${settings.high}%</strong> and your level goes up; below <strong>${settings.low}%</strong> and it goes down. In between, it stays.</li>
+            <li>If the generated exam is harder or easier than your level, both thresholds shift by ${settings.diffShift} points per level of difference.</li>
+            <li>The level change is ${settings.stepPerPoint} per percentage point beyond the threshold (at most ${settings.maxStep}).</li>
+            <li>Leave more than ${settings.blankLimit}% blank and the exam doesn't count.</li>
+          </ul>`
+        : html`
+          <div class="form-grid">
+            <label>Target difficulty (0–10)<input type="number" step="0.1" min="0" max="10" value=${target} onInput=${(e) => setTarget(e.target.value)} /></label>
+            <label>Number of questions<input type="number" min="1" max=${questions.length} value=${n} onInput=${(e) => setN(e.target.value)} /></label>
+          </div>
+          <p class="muted">${count} questions · ${minutes} minutes. Custom exams are scored and update question ratings, but don't change your level.</p>`}
+        ${questions.length < exam.numQuestions && html`<p class="warn-text">Your bank has only ${questions.length} questions, so the exam will use fewer than ${exam.numQuestions}.</p>`}
+        <button class="btn primary big-btn" onClick=${start} disabled=${!questions.length}>Start exam</button>
+      </div>`;
+  }
+
+  function QuizSetup({ st, reload, query }) {
+    const { exam, questions, attempts } = st;
+    const [topics, setTopics] = useState(query.topic ? [query.topic] : exam.topics.map((t) => t.id));
+    const [dmin, setDmin] = useState(0);
+    const [dmax, setDmax] = useState(10);
+    const [filter, setFilter] = useState(query.filter || 'all');
+    const [n, setN] = useState(10);
+    const poolSize = useMemo(() => E.quizPool({ questions, attempts, topics, dmin: +dmin, dmax: +dmax, filter }).length, [topics, dmin, dmax, filter, st]);
+    const toggle = (id) => setTopics(topics.includes(id) ? topics.filter((t) => t !== id) : [...topics, id]);
+
+    async function start() {
+      const ids = E.buildQuiz({ questions, attempts, topics, dmin: +dmin, dmax: +dmax, filter, n: Number(n) || 10 });
+      if (!ids.length) return alert('No questions match these filters.');
+      if (!(await abandonActive(st))) return;
+      const s = { id: E.uid(), examId: exam.id, kind: 'quiz', questionIds: ids, answers: {}, revealed: {}, flagged: {}, timeSpent: {}, startedAt: Date.now(), status: 'active' };
+      await db.put('sessions', s);
+      await reload();
+      go('#/session/' + s.id);
+    }
+
+    return html`
+      <div class="card">
+        <h2>Quiz</h2>
+        <p class="muted">Untimed practice with instant feedback. Quizzes update your mastery and question ratings, but not your level.</p>
+        <h4>Topics</h4>
+        <div class="chips">${exam.topics.map((t) => html`<label class=${'chip' + (topics.includes(t.id) ? ' on' : '')}><input type="checkbox" checked=${topics.includes(t.id)} onChange=${() => toggle(t.id)} />${t.name}</label>`)}</div>
+        <div class="form-grid">
+          <label>Min difficulty<input type="number" step="0.5" min="0" max="10" value=${dmin} onInput=${(e) => setDmin(e.target.value)} /></label>
+          <label>Max difficulty<input type="number" step="0.5" min="0" max="10" value=${dmax} onInput=${(e) => setDmax(e.target.value)} /></label>
+          <label>Questions<select value=${filter} onChange=${(e) => setFilter(e.target.value)}>
+            <option value="all">All</option><option value="unseen">Never seen</option><option value="missed">Missed last time</option><option value="flagged">Ever flagged</option>
+          </select></label>
+          <label>How many<input type="number" min="1" value=${n} onInput=${(e) => setN(e.target.value)} /></label>
+        </div>
+        <p class="muted">${poolSize} questions match.</p>
+        <button class="btn primary big-btn" onClick=${start} disabled=${!poolSize}>Start quiz</button>
+      </div>`;
+  }
+
+  // ---- reference tables (normal table, uploaded PDFs/images) -------------
+  function RefPanel({ exam, onClose }) {
+    const refs = exam.references || [];
+    const [cur, setCur] = useState(refs[0] && refs[0].id);
+    const [url, setUrl] = useState(null);
+    const ref = refs.find((r) => r.id === cur) || refs[0];
+    useEffect(() => {
+      let alive = true, u = null;
+      setUrl(null);
+      if (ref && ref.type === 'file') {
+        db.get('kv', ref.fileKey)
+          .then((rec) => (rec ? fetch(rec.value).then((r) => r.blob()) : null))
+          .then((b) => { if (b && alive) { u = URL.createObjectURL(b); setUrl(u); } });
+      }
+      return () => { alive = false; if (u) URL.revokeObjectURL(u); };
+    }, [ref && ref.id]);
+    if (!ref) return null;
+    let body;
+    if (ref.type === 'builtin') {
+      const b = App.tables.BUILTIN[ref.builtin];
+      body = html`<div dangerouslySetInnerHTML=${{ __html: b ? b.html() : '<p>Unknown table.</p>' }}></div>`;
+    } else if (!url) body = html`<p class="muted">Loading…</p>`;
+    else if (ref.mime === 'application/pdf') body = html`<iframe src=${url} class="refpdf" title=${ref.name}></iframe>`;
+    else body = html`<img src=${url} class="refimg" alt=${ref.name} />`;
+    return html`<aside class="refpanel">
+      <div class="row refhead">
+        ${refs.map((r) => html`<button class=${'tab' + (r.id === ref.id ? ' on' : '')} onClick=${() => setCur(r.id)}>${r.name}</button>`)}
+        <div class="spacer"></div>
+        <button class="btn ghost small" onClick=${onClose}>✕ Close</button>
+      </div>
+      <div class=${'refbody' + (ref.mime === 'application/pdf' ? ' pdf' : '')}>${body}</div>
+    </aside>`;
+  }
+
+  // ---- running a session --------------------------------------------------
+  function Runner({ st, id, reload }) {
+    const orig = st.sessions.find((s) => s.id === id);
+    const [s, setS] = useState(orig);
+    const [idx, setIdx] = useState(0);
+    const [now, setNow] = useState(Date.now());
+    const [showRef, setShowRef] = useState(false);
+    const viewStart = useRef(Date.now());
+    const submitting = useRef(false);
+    const qById = useMemo(() => Object.fromEntries(st.questions.map((q) => [q.id, q])), [st.questions]);
+    const isExam = !!orig && orig.kind === 'exam';
+
+    useEffect(() => { if (s && s.status === 'active' && !submitting.current) db.put('sessions', s); }, [s]);
+    useEffect(() => {
+      if (!isExam) return;
+      const t = setInterval(() => setNow(Date.now()), 1000);
+      return () => clearInterval(t);
+    }, [isExam]);
+    useEffect(() => { if (isExam && s && s.status === 'active' && now >= s.deadline) submit(true); }, [now]);
+    useLayoutEffect(() => {
+      const onKey = (e) => {
+        if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+        const k = e.key.toUpperCase();
+        if (L.includes(k)) choose(k);
+        else if (e.key === 'ArrowRight') goTo(idx + 1);
+        else if (e.key === 'ArrowLeft') goTo(idx - 1);
+        else if (e.key === 'Enter' && !isExam) check();
+      };
+      addEventListener('keydown', onKey);
+      return () => removeEventListener('keydown', onKey);
+    });
+
+    if (!orig) return html`<div class="card">This session no longer exists. <a href="#/">Back to dashboard</a></div>`;
+    if (orig.status === 'done') { setTimeout(() => go('#/results/' + id)); return html`<p>Loading…</p>`; }
+
+    const n = s.questionIds.length;
+    const qid = s.questionIds[idx];
+    const q = qById[qid];
+    const revealed = !isExam && !!(s.revealed && s.revealed[qid]);
+
+    function withTime(cur) {
+      const id_ = cur.questionIds[idx];
+      const dt = (Date.now() - viewStart.current) / 1000;
+      viewStart.current = Date.now();
+      return { ...cur, timeSpent: { ...cur.timeSpent, [id_]: (cur.timeSpent[id_] || 0) + dt } };
+    }
+    function goTo(i) { if (i < 0 || i >= n || i === idx) return; setS(withTime(s)); setIdx(i); }
+    // Functional updates so rapid key presses always act on the latest state.
+    const isRevealed = (cur) => !isExam && !!(cur.revealed && cur.revealed[qid]);
+    function choose(letter) {
+      if (!q || L.indexOf(letter) >= q.choices.length) return;
+      setS((cur) => (isRevealed(cur) ? cur : { ...cur, answers: { ...cur.answers, [qid]: letter } }));
+    }
+    function clearAnswer() { setS((cur) => { const a = { ...cur.answers }; delete a[qid]; return { ...cur, answers: a }; }); }
+    function toggleFlag() { setS((cur) => ({ ...cur, flagged: { ...cur.flagged, [qid]: !cur.flagged[qid] } })); }
+    function check() {
+      setS((cur) => (!cur.answers[qid] || isRevealed(cur) ? cur : { ...withTime(cur), revealed: { ...cur.revealed, [qid]: true } }));
+    }
+
+    async function submit(auto) {
+      if (submitting.current) return;
+      let cur = s;
+      if (!auto) {
+        if (isExam) {
+          const un = cur.questionIds.filter((x) => !cur.answers[x]).length;
+          if (!confirm('Submit this exam?' + (un ? `\n\n${un} question(s) are unanswered.` : ''))) return;
+        } else if (!confirm('End this quiz?')) return;
+      }
+      submitting.current = true;
+      cur = withTime(cur);
+      if (!isExam) {
+        const ans = {};
+        for (const x of cur.questionIds) if (cur.revealed && cur.revealed[x]) ans[x] = cur.answers[x];
+        cur = { ...cur, answers: ans };
+      }
+      const r = E.finishSession({ session: cur, exam: st.exam, questionsById: qById, profile: st.profile, s: st.settings });
+      await db.put('sessions', r.session);
+      if (r.attempts.length) await db.bulkPut('attempts', r.attempts);
+      if (r.qUpdates.length) await db.bulkPut('questions', r.qUpdates);
+      await db.put('kv', { key: 'profile:' + st.examId, value: r.profile });
+      await reload();
+      go('#/results/' + cur.id);
+    }
+    async function discard() {
+      if (!confirm('Discard this session? Nothing from it will be saved.')) return;
+      submitting.current = true;
+      await db.del('sessions', s.id);
+      await reload();
+      go('#/');
+    }
+
+    const remaining = isExam ? (s.deadline - now) / 1000 : 0;
+    const answeredCount = s.questionIds.filter((x) => s.answers[x] && (isExam || (s.revealed && s.revealed[x]))).length;
+    const hasRefs = (st.exam.references || []).length > 0;
+
+    return html`<div class=${showRef ? 'with-ref' : ''}>
+      ${showRef && html`<${RefPanel} exam=${st.exam} onClose=${() => setShowRef(false)} />`}
+      <div class="card runner-top row">
+        <div><strong>${isExam ? (s.custom ? 'Custom exam' : 'Exam') : 'Quiz'}</strong>
+          <span class="muted"> · Question ${idx + 1} of ${n} · ${answeredCount} answered${isExam ? ` · difficulty ${s.actualDifficulty.toFixed(1)}` : ''}</span></div>
+        <div class="spacer"></div>
+        ${isExam && html`<div class=${'timer' + (remaining < 600 ? ' warn' : '')} title="Time remaining">${fmtDur(remaining)}</div>`}
+        ${hasRefs && html`<button class=${'btn' + (showRef ? ' on' : '')} onClick=${() => setShowRef(!showRef)}>${showRef ? 'Hide tables' : 'Tables'}</button>`}
+        <button class=${'btn' + (s.flagged[qid] ? ' flagged' : '')} onClick=${toggleFlag}>${s.flagged[qid] ? '★ Flagged' : '☆ Flag'}</button>
+        <button class="btn primary" onClick=${() => submit(false)}>${isExam ? 'Submit exam' : 'End quiz'}</button>
+      </div>
+
+      <div class="card question">
+        ${q ? html`
+          <div class="q-meta muted small">${q.source || q.id} · ${q.topics.map((t) => topicName(st.exam, t)).join(', ')}${!isExam ? ` · difficulty ${q.rating.toFixed(1)}` : ''}</div>
+          ${q.figure && html`<img class="figure" src=${q.figure} alt="Figure" />`}
+          <${Md} src=${q.stem} />
+          <div class="choices">
+            ${q.choices.map((c, i) => {
+              const letter = L[i];
+              const sel = s.answers[qid] === letter;
+              let cls = 'choice' + (sel ? ' selected' : '');
+              if (revealed) { if (letter === q.answer) cls += ' correct'; else if (sel) cls += ' wrong'; }
+              return html`<button class=${cls} onClick=${() => choose(letter)} disabled=${revealed}><span class="letter">${letter}</span><${Md} src=${c} inline /></button>`;
+            })}
+          </div>
+          <div class="row gap">
+            ${!isExam && !revealed && html`<button class="btn primary" disabled=${!s.answers[qid]} onClick=${check}>Check answer</button>`}
+            ${isExam && s.answers[qid] && html`<button class="btn ghost small" onClick=${clearAnswer}>Clear answer</button>`}
+          </div>
+          ${revealed && html`
+            <div class=${'feedback ' + (s.answers[qid] === q.answer ? 'ok' : 'bad')}>${s.answers[qid] === q.answer ? 'Correct!' : `Not quite. The answer is ${q.answer}.`}</div>
+            <div class="solution"><h4>Solution</h4><${Md} src=${q.solution || '_No solution provided._'} /></div>`}
+        ` : html`<p>This question has been deleted from the bank.</p>`}
+      </div>
+
+      <div class="row gap">
+        <button class="btn" disabled=${idx === 0} onClick=${() => goTo(idx - 1)}>← Previous</button>
+        <button class=${'btn' + (revealed ? ' primary' : '')} disabled=${idx === n - 1} onClick=${() => goTo(idx + 1)}>Next →</button>
+        <div class="spacer"></div>
+        <span class="muted small">Keys: A–E choose · ← → move${!isExam ? ' · Enter checks' : ''}</span>
+        <button class="btn ghost" onClick=${discard}>Discard</button>
+      </div>
+
+      <div class="card">
+        <div class="navgrid">${s.questionIds.map((x, i) => {
+          let c = 'nav';
+          if (i === idx) c += ' cur';
+          if (isExam && s.answers[x]) c += ' answered';
+          if (!isExam && s.revealed && s.revealed[x]) c += s.answers[x] === (qById[x] || {}).answer ? ' ok' : ' bad';
+          if (s.flagged[x]) c += ' flag';
+          return html`<button class=${c} onClick=${() => goTo(i)}>${i + 1}</button>`;
+        })}</div>
+      </div>
+    </div>`;
+  }
+
+  // ---- results ------------------------------------------------------------
+  function Results({ st, id }) {
+    const s = st.sessions.find((x) => x.id === id);
+    const [onlyWrong, setOnlyWrong] = useState(false);
+    const [open, setOpen] = useState({});
+    const qById = useMemo(() => Object.fromEntries(st.questions.map((q) => [q.id, q])), [st.questions]);
+    if (!s) return html`<div class="card">Session not found. <a href="#/">Back</a></div>`;
+    if (s.status !== 'done') return html`<div class="card">This session is still in progress. <a href=${'#/session/' + s.id}>Resume</a></div>`;
+
+    const atts = st.attempts.filter((a) => a.sessionId === id);
+    const byQ = Object.fromEntries(atts.map((a) => [a.questionId, a]));
+    const ids = s.questionIds.filter((x) => byQ[x]);
+    const shown = ids.filter((x) => !onlyWrong || !byQ[x].correct);
+    const usedSec = Object.values(s.timeSpent || {}).reduce((a, b) => a + b, 0);
+
+    const byTopic = {};
+    for (const x of ids) {
+      const q = qById[x]; if (!q) continue;
+      const t = q.topics[0];
+      byTopic[t] = byTopic[t] || { c: 0, n: 0 };
+      byTopic[t].n++; if (byQ[x].correct) byTopic[t].c++;
+    }
+
+    return html`
+      <div class="grid3">
+        <div class="card center">
+          <div class="label">${s.kind === 'exam' ? (s.custom ? 'Custom exam' : 'Exam') : 'Quiz'} score</div>
+          <div class="big">${fmtPct(s.scorePct)}</div>
+          <div class="muted small">${s.correct} of ${s.total} correct · ${fmtDur(usedSec)} used</div>
+        </div>
+        ${s.kind === 'exam' && html`<div class="card center level-card">
+          <div class="label">Level</div>
+          ${s.counted ? html`
+            <div class="big">${s.levelAfter.toFixed(2)} <span class=${s.levelDelta > 0 ? 'up' : s.levelDelta < 0 ? 'down' : 'muted'}>(${sign(s.levelDelta)})</span></div>
+            <div class="muted small explain">
+              Exam difficulty ${s.actualDifficulty.toFixed(2)} vs. your level ${s.levelBefore.toFixed(2)}, so the thresholds were${' '}<strong>${s.hi}%</strong> (up) and${' '}<strong>${s.lo}%</strong> (down). You scored ${fmtPct(s.scorePct)}.
+            </div>` : html`<div class="big muted">N/A</div><div class="muted small">${s.notCountedReason || ''}</div>`}
+        </div>`}
+        <div class="card">
+          <div class="label">By topic</div>
+          ${Object.entries(byTopic).map(([t, v]) => html`<div class="row small"><span>${topicName(st.exam, t)}</span><div class="spacer"></div><span>${v.c}/${v.n}</span></div>`)}
+        </div>
+      </div>
+      <div class="row gap">
+        <h3 class="grow">Review</h3>
+        <label class="small"><input type="checkbox" checked=${onlyWrong} onChange=${(e) => setOnlyWrong(e.target.checked)} /> Only show missed</label>
+        <a class="btn" href="#/">Dashboard</a>
+      </div>
+      ${shown.map((x) => {
+        const q = qById[x]; const a = byQ[x];
+        const num = s.questionIds.indexOf(x) + 1;
+        if (!q) return html`<div class="card muted">Question ${num} was deleted.</div>`;
+        const isOpen = open[x] ?? !a.correct;
+        return html`<div class=${'card review ' + (a.correct ? 'ok' : 'bad')}>
+          <div class="row small">
+            <strong>${num}.</strong>
+            <span class=${'badge ' + (a.correct ? 'ok' : 'bad')}>${a.correct ? 'Correct' : a.answer ? 'Incorrect' : 'Blank'}</span>
+            <span class="muted">${q.source || q.id} · ${topicName(st.exam, q.topics[0])} · difficulty ${q.rating.toFixed(1)} · ${fmtDur(a.seconds)}${a.flagged ? ' · ★ flagged' : ''}</span>
+          </div>
+          <${Md} src=${q.stem} />
+          <div class="choices static">${q.choices.map((c, i) => {
+            const letter = L[i];
+            let cls = 'choice';
+            if (letter === q.answer) cls += ' correct';
+            else if (letter === a.answer) cls += ' wrong';
+            return html`<div class=${cls}><span class="letter">${letter}</span><${Md} src=${c} inline />${letter === a.answer ? html`<span class="you">your answer</span>` : ''}</div>`;
+          })}</div>
+          <button class="btn ghost small" onClick=${() => setOpen({ ...open, [x]: !isOpen })}>${isOpen ? 'Hide solution' : 'Show solution'}</button>
+          ${isOpen && html`<div class="solution"><${Md} src=${q.solution || '_No solution provided._'} /></div>`}
+        </div>`;
+      })}`;
+  }
+
+  // ---- question bank ------------------------------------------------------
+  function Bank({ st, reload }) {
+    const { exam, questions, attempts } = st;
+    const [text, setText] = useState('');
+    const [topic, setTopic] = useState('');
+    const [msg, setMsg] = useState(null);
+    const fileRef = useRef(null);
+    const restoreRef = useRef(null);
+    const stats = useMemo(() => {
+      const m = {};
+      for (const a of attempts) { if (!a.answer) continue; const x = (m[a.questionId] = m[a.questionId] || { n: 0, c: 0 }); x.n++; if (a.correct) x.c++; }
+      return m;
+    }, [attempts]);
+    const needle = text.trim().toLowerCase();
+    const list = questions.filter((q) => (!topic || q.topics.includes(topic)) && (!needle || (q.id + ' ' + q.source + ' ' + q.stem).toLowerCase().includes(needle)));
+
+    async function onImport(e) {
+      const files = [...e.target.files];
+      e.target.value = '';
+      const lines = [];
+      let total = 0;
+      for (const f of files) {
+        try {
+          const data = JSON.parse(await f.text());
+          const all = await db.getAll('questions');
+          const existing = Object.fromEntries(all.map((q) => [q.id, q]));
+          const r = E.parseQuestionFile(data, st.exams, st.examId, existing);
+          if (r.questions.length) await db.bulkPut('questions', r.questions);
+          total += r.questions.length;
+          lines.push(`${f.name}: imported ${r.questions.length} question(s) into exam ${r.examId}.`);
+          if (r.unknownTopics.length) lines.push(`  Unknown topic ids (questions kept, but they won't count toward a syllabus topic): ${r.unknownTopics.join(', ')}`);
+          r.problems.forEach((p) => lines.push('  Skipped ' + p));
+        } catch (err) {
+          lines.push(`${f.name}: ${err.message}`);
+        }
+      }
+      setMsg({ ok: total > 0, text: lines.join('\n') });
+      await reload();
+    }
+    function onExport() {
+      download(`questions-${exam.id}.json`, {
+        format: 'adaptive/questions@1', exam: exam.id,
+        questions: questions.map(({ examId, createdAt, ...q }) => q),
+      });
+    }
+    async function onBackup() { download(`adaptive-backup-${new Date().toISOString().slice(0, 10)}.json`, await db.exportAll()); }
+    async function onRestore(e) {
+      const f = e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      if (!confirm('Restoring replaces ALL data in this browser (every exam, question and result) with the backup. Continue?')) return;
+      try { await db.importAll(JSON.parse(await f.text())); setMsg({ ok: true, text: 'Backup restored.' }); await reload(); }
+      catch (err) { setMsg({ ok: false, text: err.message }); }
+    }
+    async function onDelete(q) {
+      if (!confirm(`Delete ${q.source || q.id}? Your past results for it stay in your history.`)) return;
+      await db.del('questions', q.id);
+      await reload();
+    }
+    async function onDeleteAll() {
+      if (!confirm(`Delete all ${questions.length} questions for ${exam.name}? This can't be undone (unless you have a backup).`)) return;
+      await db.bulkDel('questions', questions.map((q) => q.id));
+      await reload();
+    }
+
+    return html`
+      <div class="card">
+        <div class="row gap">
+          <h2 class="grow">Questions · ${exam.name}</h2>
+          <a class="btn primary" href="#/bank/edit/new">Write a question</a>
+          <button class="btn" onClick=${() => fileRef.current.click()}>Import JSON…</button>
+          <input ref=${fileRef} type="file" accept=".json,application/json" multiple hidden onChange=${onImport} />
+          <button class="btn" onClick=${onExport} disabled=${!questions.length}>Export</button>
+        </div>
+        ${msg && html`<pre class=${'msg ' + (msg.ok ? 'ok' : 'bad')}>${msg.text}</pre>`}
+        <div class="row gap">
+          <input class="grow" type="search" placeholder="Search text, source or id…" value=${text} onInput=${(e) => setText(e.target.value)} />
+          <select value=${topic} onChange=${(e) => setTopic(e.target.value)}>
+            <option value="">All topics</option>
+            ${exam.topics.map((t) => html`<option value=${t.id}>${t.name}</option>`)}
+          </select>
+        </div>
+        <p class="muted small">${list.length} of ${questions.length} questions</p>
+        <table class="tbl bank">
+          <thead><tr><th>Source</th><th>Question</th><th>Topic</th><th title="Current difficulty rating (starting estimate in brackets)">Difficulty</th><th>Your record</th><th></th></tr></thead>
+          <tbody>${list.slice(0, 400).map((q) => {
+            const r = stats[q.id];
+            return html`<tr>
+              <td class="nowrap">${q.source || q.id}${q.needsReview ? html` <span class="tag warn">check</span>` : ''}</td>
+              <td class="snippet">${App.plainText(q.stem, 110)}</td>
+              <td class="nowrap">${q.topics.map((t) => topicName(exam, t)).join(', ')}</td>
+              <td class="nowrap">${q.rating.toFixed(1)} <span class="muted">(${q.difficulty})</span></td>
+              <td class="nowrap">${r ? `${r.c}/${r.n}` : html`<span class="muted">—</span>`}</td>
+              <td class="nowrap"><a href=${'#/bank/edit/' + encodeURIComponent(q.id)}>Edit</a> · <a href="javascript:void 0" onClick=${() => onDelete(q)}>Delete</a></td>
+            </tr>`;
+          })}</tbody>
+        </table>
+        ${list.length > 400 && html`<p class="muted small">Showing the first 400. Use search to narrow down.</p>`}
+      </div>
+      <div class="card">
+        <h3>Backup</h3>
+        <p class="muted">Everything is stored in this browser only. Clearing browser data deletes it, so download a backup now and then.</p>
+        <div class="row gap">
+          <button class="btn" onClick=${onBackup}>Download full backup</button>
+          <button class="btn" onClick=${() => restoreRef.current.click()}>Restore from backup…</button>
+          <input ref=${restoreRef} type="file" accept=".json,application/json" hidden onChange=${onRestore} />
+          <div class="spacer"></div>
+          <button class="btn danger" onClick=${onDeleteAll} disabled=${!questions.length}>Delete all questions for this exam</button>
+        </div>
+      </div>`;
+  }
+
+  function Editor({ st, id, reload }) {
+    const { exam } = st;
+    const existing = id !== 'new' && st.questions.find((q) => q.id === decodeURIComponent(id));
+    const [f, setF] = useState(() => existing
+      ? { ...existing, choices: [...existing.choices] }
+      : { id: '', source: 'My question', topics: [exam.topics[0].id], difficulty: 5, rating: null, stem: '', choices: ['', '', '', '', ''], answer: 'A', solution: '' });
+    const [errs, setErrs] = useState([]);
+    const set = (k, v) => setF({ ...f, [k]: v });
+    const setChoice = (i, v) => { const c = [...f.choices]; c[i] = v; set('choices', c); };
+    const toggleTopic = (t) => set('topics', f.topics.includes(t) ? f.topics.filter((x) => x !== t) : [...f.topics, t]);
+
+    if (id !== 'new' && !existing) return html`<div class="card">Question not found. <a href="#/bank">Back</a></div>`;
+
+    async function save() {
+      const q = E.normalizeQuestion({ ...f, id: f.id || undefined }, st.examId, null);
+      if (existing) {
+        q.createdAt = existing.createdAt;
+        q.ratingN = existing.ratingN;
+        q.rating = f.rating != null && f.rating !== '' ? E.clamp(Number(f.rating), 0, 10) : existing.rating;
+        if (Number(f.difficulty) !== existing.difficulty && !existing.ratingN) q.rating = q.difficulty;
+      }
+      const v = E.validateQuestion(q, exam);
+      const problems = [...v.errs, ...(v.unknown.length ? [`unknown topics: ${v.unknown.join(', ')}`] : []), ...(q.topics.length ? [] : ['pick at least one topic'])];
+      if (problems.length) return setErrs(problems);
+      if (!existing && st.questions.some((x) => x.id === q.id)) return setErrs([`id "${q.id}" is already used`]);
+      if (existing && q.id !== existing.id) await db.del('questions', existing.id);
+      await db.put('questions', q);
+      await reload();
+      go('#/bank');
+    }
+
+    const letters = L.slice(0, f.choices.length);
+    return html`
+      <div class="editor">
+        <div class="card">
+          <h2>${existing ? 'Edit question' : 'New question'}</h2>
+          <p class="muted small">Markdown with LaTeX: <code>$x^2$</code> inline, <code>$$...$$</code> display. Write money as <code>\\$500</code>.</p>
+          <div class="form-grid">
+            <label>Id <input value=${f.id} placeholder="auto" onInput=${(e) => set('id', e.target.value)} /></label>
+            <label>Source <input value=${f.source} onInput=${(e) => set('source', e.target.value)} /></label>
+            <label>Starting difficulty (1–10) <input type="number" min="0" max="10" step="0.5" value=${f.difficulty} onInput=${(e) => set('difficulty', e.target.value)} /></label>
+            ${existing && html`<label>Current rating <input type="number" min="0" max="10" step="0.1" value=${f.rating} onInput=${(e) => set('rating', e.target.value)} /></label>`}
+          </div>
+          <h4>Topics <span class="muted small">(first checked = main topic)</span></h4>
+          <div class="chips">${exam.topics.map((t) => html`<label class=${'chip' + (f.topics.includes(t.id) ? ' on' : '')}><input type="checkbox" checked=${f.topics.includes(t.id)} onChange=${() => toggleTopic(t.id)} />${t.name}</label>`)}</div>
+          <label class="block">Question<textarea rows="7" value=${f.stem} onInput=${(e) => set('stem', e.target.value)}></textarea></label>
+          ${f.choices.map((c, i) => html`<div class="choice-edit">
+            <label class=${'radio' + (f.answer === L[i] ? ' on' : '')}><input type="radio" name="ans" checked=${f.answer === L[i]} onChange=${() => set('answer', L[i])} />${L[i]}</label>
+            <input class="grow" value=${c} onInput=${(e) => setChoice(i, e.target.value)} />
+          </div>`)}
+          <div class="row gap small">
+            ${f.choices.length < 6 && html`<a href="javascript:void 0" onClick=${() => set('choices', [...f.choices, ''])}>+ add choice</a>`}
+            ${f.choices.length > 2 && html`<a href="javascript:void 0" onClick=${() => set('choices', f.choices.slice(0, -1))}>− remove last</a>`}
+            <span class="muted">Select the radio button next to the correct answer.</span>
+          </div>
+          <label class="block">Solution<textarea rows="7" value=${f.solution} onInput=${(e) => set('solution', e.target.value)}></textarea></label>
+          <label class="small"><input type="checkbox" checked=${!!f.needsReview} onChange=${(e) => set('needsReview', e.target.checked)} /> Needs review (shows a "check" tag in the list)</label>
+          ${errs.length > 0 && html`<div class="msg bad">${errs.map((x) => html`<div>• ${x}</div>`)}</div>`}
+          <div class="row gap"><button class="btn primary" onClick=${save}>Save</button><a class="btn" href="#/bank">Cancel</a></div>
+        </div>
+        <div class="card preview">
+          <div class="label">Preview</div>
+          <${Md} src=${f.stem || '_Your question will appear here._'} />
+          <div class="choices static">${f.choices.map((c, i) => html`<div class=${'choice' + (f.answer === letters[i] ? ' correct' : '')}><span class="letter">${letters[i]}</span><${Md} src=${c} inline /></div>`)}</div>
+          <h4>Solution</h4>
+          <${Md} src=${f.solution} />
+        </div>
+      </div>`;
+  }
+
+  // ---- settings -----------------------------------------------------------
+  const SETTING_FIELDS = [
+    ['startLevel', 'Starting level', 'Level before your first counted exam.'],
+    ['high', 'Upper threshold (%)', 'Score above this to raise your level.'],
+    ['low', 'Lower threshold (%)', 'Score below this and your level drops.'],
+    ['stepPerPoint', 'Level change per point', 'Change per percentage point beyond a threshold.'],
+    ['diffShift', 'Threshold shift per level', 'Points the thresholds move per level of difficulty difference.'],
+    ['maxStep', 'Max change per exam', 'Cap on how much one exam can move your level.'],
+    ['blankLimit', 'Blank limit (%)', 'Exams with more blanks than this don’t count.'],
+    ['ratingK', 'Question rating speed', 'How fast a new question’s difficulty adapts to your results.'],
+    ['abilityK', 'Practice rating speed', 'How fast your practice rating moves per question.'],
+    ['slowFactor', 'Slow-answer factor', 'Correct answers slower than this × average time count as weaker evidence.'],
+  ];
+
+  function topicsToText(topics) { return topics.map((t) => `${t.id} | ${t.name} | ${t.min} | ${t.max}`).join('\n'); }
+  function textToTopics(text) {
+    return text.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [id, name, min, max] = l.split('|').map((x) => (x || '').trim());
+      if (!id || !name) throw new Error(`Topic line "${l}" needs at least "id | name".`);
+      return { id, name, min: Number(min) || 1, max: Number(max) || Number(min) || 1 };
+    });
+  }
+
+  function Settings({ st, reload }) {
+    const [s, setS] = useState({ ...st.settings });
+    const [level, setLevel] = useState(st.profile.level);
+    const [saved, setSaved] = useState('');
+    const blankExam = { id: '', name: '', numQuestions: 30, durationMin: 180, topicsText: '' };
+    const [ex, setEx] = useState({ ...st.exam, topicsText: topicsToText(st.exam.topics) });
+    const [exErr, setExErr] = useState('');
+    const uploadRefInput = useRef(null);
+    const curDef = st.exams.find((x) => x.id === ex.id);
+    const curRefs = (curDef && curDef.references) || [];
+
+    async function updateRefs(refs) { await db.put('exams', { ...curDef, references: refs }); await reload(); }
+    async function addBuiltin(key) {
+      if (curRefs.some((r) => r.builtin === key)) return;
+      await updateRefs([...curRefs, { id: E.uid(), type: 'builtin', builtin: key, name: App.tables.BUILTIN[key].name }]);
+    }
+    async function uploadRef(e) {
+      const f = e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      if (!/^(application\/pdf|image\/)/.test(f.type)) return alert('Choose a PDF or an image file.');
+      if (f.size > 25e6) return alert('That file is larger than 25 MB.');
+      const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
+      const fileKey = 'ref:' + E.uid();
+      await db.put('kv', { key: fileKey, value: dataUrl });
+      await updateRefs([...curRefs, { id: E.uid(), type: 'file', name: f.name.replace(/\.[^.]+$/, ''), mime: f.type, fileKey }]);
+      setSaved(`Added "${f.name}" to ${curDef.name}.`);
+    }
+    async function removeRef(r) {
+      if (!confirm(`Remove "${r.name}" from ${curDef.name}?`)) return;
+      if (r.type === 'file') await db.del('kv', r.fileKey);
+      await updateRefs(curRefs.filter((x) => x.id !== r.id));
+    }
+    async function renameRef(r) {
+      const name = prompt('Name shown on the tab:', r.name);
+      if (name && name.trim()) await updateRefs(curRefs.map((x) => (x.id === r.id ? { ...x, name: name.trim() } : x)));
+    }
+
+    async function saveSettings() {
+      const clean = {};
+      for (const [k] of SETTING_FIELDS) clean[k] = Number(s[k]);
+      await db.put('kv', { key: 'settings', value: clean });
+      setSaved('Settings saved.');
+      await reload();
+    }
+    async function resetSettings() { setS({ ...E.DEFAULT_SETTINGS }); await db.put('kv', { key: 'settings', value: { ...E.DEFAULT_SETTINGS } }); setSaved('Defaults restored.'); await reload(); }
+    async function saveLevel() {
+      await db.put('kv', { key: 'profile:' + st.examId, value: { ...st.profile, level: E.clamp(Number(level), 0, 10) } });
+      setSaved('Level updated.');
+      await reload();
+    }
+    async function saveExam() {
+      try {
+        const def = { id: ex.id.trim(), name: ex.name.trim(), numQuestions: Number(ex.numQuestions), durationMin: Number(ex.durationMin), topics: textToTopics(ex.topicsText), builtin: !!ex.builtin };
+        const prev = st.exams.find((x) => x.id === def.id);
+        def.references = (prev && prev.references) || [];
+        if (!def.id || !def.name) throw new Error('Id and name are required.');
+        if (!def.topics.length) throw new Error('Add at least one topic.');
+        if (!(def.numQuestions > 0 && def.durationMin > 0)) throw new Error('Questions and minutes must be positive.');
+        await db.put('exams', def);
+        await db.put('kv', { key: 'currentExam', value: def.id });
+        setExErr('');
+        setSaved(`Exam ${def.id} saved.`);
+        await reload();
+      } catch (e) { setExErr(e.message); }
+    }
+    async function resetProgress() {
+      if (!confirm(`Reset all progress for ${st.exam.name}? This deletes its exam/quiz history, resets your level, and resets every question's rating to its starting estimate. Questions are kept.`)) return;
+      const allS = await db.getAll('sessions'), allA = await db.getAll('attempts');
+      await db.bulkDel('sessions', allS.filter((x) => x.examId === st.examId).map((x) => x.id));
+      await db.bulkDel('attempts', allA.filter((x) => x.examId === st.examId).map((x) => x.id));
+      await db.del('kv', 'profile:' + st.examId);
+      await db.bulkPut('questions', st.questions.map((q) => ({ ...q, rating: q.difficulty, ratingN: 0 })));
+      setSaved('Progress reset.');
+      await reload();
+    }
+
+    return html`
+      ${saved && html`<div class="card notice">${saved}</div>`}
+      <div class="card">
+        <h2>Engine settings</h2>
+        <p class="muted">Defaults follow what's known about ADAPT: 70%/50% thresholds, and step sizes estimated from a published exam history.</p>
+        <div class="form-grid">${SETTING_FIELDS.map(([k, label, help]) => html`<label title=${help}>${label}<input type="number" step="any" value=${s[k]} onInput=${(e) => setS({ ...s, [k]: e.target.value })} /><span class="muted small">${help}</span></label>`)}</div>
+        <div class="row gap"><button class="btn primary" onClick=${saveSettings}>Save settings</button><button class="btn" onClick=${resetSettings}>Restore defaults</button></div>
+      </div>
+      <div class="card">
+        <h3>Your level for ${st.exam.name}</h3>
+        <p class="muted">Set it by hand, for example to match where you already are elsewhere.</p>
+        <div class="row gap"><input type="number" min="0" max="10" step="0.01" value=${level} onInput=${(e) => setLevel(e.target.value)} /><button class="btn" onClick=${saveLevel}>Set level</button></div>
+      </div>
+      <div class="card">
+        <div class="row gap"><h3 class="grow">Exam definition</h3>
+          <select value=${ex.id} onChange=${(e) => { const d = st.exams.find((x) => x.id === e.target.value); setEx(d ? { ...d, topicsText: topicsToText(d.topics) } : blankExam); }}>
+            ${st.exams.map((e) => html`<option value=${e.id}>${e.name}</option>`)}
+          </select>
+          <button class="btn" onClick=${() => setEx(blankExam)}>New exam</button>
+        </div>
+        <div class="form-grid">
+          <label>Id (used in question files)<input value=${ex.id} onInput=${(e) => setEx({ ...ex, id: e.target.value })} disabled=${st.exams.some((x) => x.id === ex.id && x.builtin)} /></label>
+          <label>Name<input value=${ex.name} onInput=${(e) => setEx({ ...ex, name: e.target.value })} /></label>
+          <label>Questions per exam<input type="number" value=${ex.numQuestions} onInput=${(e) => setEx({ ...ex, numQuestions: e.target.value })} /></label>
+          <label>Minutes<input type="number" value=${ex.durationMin} onInput=${(e) => setEx({ ...ex, durationMin: e.target.value })} /></label>
+        </div>
+        <label class="block">Topics, one per line: <code>id | Name | min% | max%</code>
+          <textarea rows="6" value=${ex.topicsText} onInput=${(e) => setEx({ ...ex, topicsText: e.target.value })} placeholder="interest | Time Value of Money | 10 | 15"></textarea></label>
+        ${exErr && html`<div class="msg bad">${exErr}</div>`}
+        <button class="btn primary" onClick=${saveExam}>Save exam</button>
+
+        <h4>Reference material during exams</h4>
+        ${curDef ? html`
+          <p class="muted small">Opened with the <strong>Tables</strong> button while you take an exam or quiz. Use the built-in normal table, or upload the PDF or image the SOA provides for this exam (for example the FAM-L or FAM-S tables).</p>
+          ${curRefs.length
+            ? html`<ul class="reflist">${curRefs.map((r) => html`<li>
+                <strong>${r.name}</strong> <span class="tag">${r.type === 'builtin' ? 'built-in' : r.mime === 'application/pdf' ? 'PDF' : 'image'}</span>
+                <a href="javascript:void 0" onClick=${() => renameRef(r)}>Rename</a> · <a href="javascript:void 0" onClick=${() => removeRef(r)}>Remove</a>
+              </li>`)}</ul>`
+            : html`<p class="muted small">None. This exam's question screen won't show a Tables button.</p>`}
+          <div class="row gap">
+            <button class="btn" onClick=${() => addBuiltin('normal-table')} disabled=${curRefs.some((r) => r.builtin === 'normal-table')}>Add normal table</button>
+            <button class="btn" onClick=${() => uploadRefInput.current.click()}>Upload PDF or image…</button>
+            <input ref=${uploadRefInput} type="file" accept="application/pdf,image/*" hidden onChange=${uploadRef} />
+          </div>`
+        : html`<p class="muted small">Save the exam first, then attach reference material here.</p>`}
+      </div>
+      <div class="card">
+        <h3>Danger zone</h3>
+        <button class="btn danger" onClick=${resetProgress}>Reset progress for ${st.exam.name}</button>
+      </div>`;
+  }
+
+  const rootEl = document.getElementById('root');
+  rootEl.innerHTML = '';
+  render(html`<${Root} />`, rootEl);
+})();
