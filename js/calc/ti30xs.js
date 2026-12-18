@@ -257,7 +257,7 @@
   const supE = (e) => `<span class="ms">${e < 0 ? NEG + -e : e}</span>`;
   function decHtml(x, f) {
     const r = fmtDec(x, f);
-    return (r.neg ? NEG : '') + r.m + (r.e != null ? '×10' + supE(r.e) : '');
+    return (r.neg ? NEG : '') + r.m + (r.e != null ? '*10' + supE(r.e) : ''); // the LCD writes 1.234*10³
   }
   function decText(x, f) {
     const r = fmtDec(x, f);
@@ -697,8 +697,10 @@
       if (it.t === 'c') { s += esc(TOKTXT[it.v] ?? it.v); continue; }
       if (it.t === 'val') { s += `<span class="pv">${it.h}</span>`; continue; }
       const sl = (name) => {
-        const inner = rowHtml(it[name], ed, ins, pre.concat([[j, name]]));
-        return `<span class="sl${it[name].length ? '' : ' empty'}">${inner}</span>`;
+        const p2 = pre.concat([[j, name]]);
+        const inner = rowHtml(it[name], ed, ins, p2);
+        const curHere = ed && samePath(ed.path, p2) ? ' has-cur' : ''; // the cursor fills an empty slot
+        return `<span class="sl${it[name].length ? '' : ' empty' + curHere}">${inner}</span>`;
       };
       switch (it.t) {
         case 'frac': s += fracH(sl('a'), sl('b')); break;
@@ -708,7 +710,7 @@
         case 'root': s += `<span class="ms mri">${sl('i')}</span>` + sqrtH(sl('a')); break;
         case 'epow': s += `e<span class="ms">${sl('a')}</span>`; break;
         case 'tenpow': s += `10<span class="ms">${sl('a')}</span>`; break;
-        case 'sci': s += `×10<span class="ms">${sl('a')}</span>`; break;
+        case 'sci': s += `*10<span class="ms">${sl('a')}</span>`; break;
       }
     }
     return s;
@@ -794,6 +796,7 @@
       this.defaults();
       this.load();
       this.render();
+      if (document.fonts) document.fonts.ready.then(() => this.render()); // re-measure lines once the LCD font arrives
     }
     keysHtml() {
       let h = '<div class="ti30-keys">';
@@ -925,10 +928,8 @@
       }
       return this['k_' + this.screen](k);
     }
-    resetAll() {
-      const contrast = this.contrast;
+    resetAll() { // factory defaults for everything, including the screen contrast
       this.defaults();
-      this.contrast = contrast;
       this.dv = null;
       this.msgText = 'MEM CLEARED';
       this.errBack = 'home';
@@ -1422,6 +1423,12 @@
       }
       this.lines.className = 'ti30-lines' + (top ? ' top' : '') + (dense ? ' dense' : '');
       this.lines.innerHTML = html;
+      // Like the LCD, show only whole lines: hide any line cut off at the top or bottom edge.
+      const box = this.lines.getBoundingClientRect();
+      if (box.height) for (const ch of this.lines.children) {
+        const r = ch.getBoundingClientRect();
+        if (r.top < box.top - 1 || r.bottom > box.bottom + 1) ch.style.visibility = 'hidden';
+      }
       const cur = this.lines.querySelector('.cur');
       const line = cur && cur.closest('.entry');
       if (line) { // keep the cursor in view on long entries
@@ -1439,7 +1446,11 @@
         const h = Hs[i];
         const eh = h.e ? rowHtml(h.e, null, false) : h.eh;
         const se = s && s.i === i && s.p === 'e' ? ' sel' : '', sr = s && s.i === i && s.p === 'r' ? ' sel' : '';
-        out += `<div class="hl"><span class="he${se}">${eh}</span><span class="hr${sr}">${this.resHtml(h)}</span></div>`;
+        const rh = this.resHtml(h);
+        // The LCD is 16 characters wide: when entry and answer don't fit together, the answer goes on the next line.
+        const cells = (x) => x.replace(/<[^>]*>/g, '').replace(/&[a-z]+;/g, ' ').length;
+        const two = cells(eh) + cells(rh) + 1 > 16;
+        out += `<div class="hl${two ? ' two' : ''}"><span class="he${se}">${eh}</span><span class="hr${sr}">${rh}</span></div>`;
       }
       out += `<div class="ln entry">${rowHtml(this.home.root, s ? null : this.home, this.ins)}</div>`;
       return { html: out, top: !!s };

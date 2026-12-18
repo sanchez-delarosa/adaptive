@@ -198,13 +198,13 @@
   const KEYS = [
     [['cpt', 'CPT', 'QUIT'], ['enter', 'ENTER', 'SET'], ['up', '↑', 'DEL'], ['down', '↓', 'INS'], ['onoff', 'ON|OFF', null, 'kon']],
     [['2nd', '2ND', null, 'k2nd'], ['cf', 'CF', null], ['npv', 'NPV', null], ['irr', 'IRR', null], ['bs', '→', null]],
-    [['n', 'N', 'xP/Y'], ['iy', 'I/Y', 'P/Y'], ['pv', 'PV', 'AMORT'], ['pmt', 'PMT', 'BGN'], ['fv', 'FV', 'CLR TVM']],
+    [['n', 'N', 'xP/Y', 'ktvm'], ['iy', 'I/Y', 'P/Y', 'ktvm'], ['pv', 'PV', 'AMORT', 'ktvm'], ['pmt', 'PMT', 'BGN', 'ktvm'], ['fv', 'FV', 'CLR TVM', 'ktvm']],
     [['pct', '%', 'K'], ['sqrt', '√x', null], ['sq', 'x²', null], ['recip', '1/x', null], ['div', '÷', 'RAND', 'kop']],
     [['inv', 'INV', 'HYP'], ['lp', '(', 'SIN'], ['rp', ')', 'COS'], ['pow', 'yˣ', 'TAN'], ['mul', '×', 'x!', 'kop']],
     [['ln', 'LN', 'eˣ'], ['7', '7', 'DATA', 'knum'], ['8', '8', 'STAT', 'knum'], ['9', '9', 'BOND', 'knum'], ['sub', '−', 'nPr', 'kop']],
     [['sto', 'STO', 'ROUND'], ['4', '4', 'DEPR', 'knum'], ['5', '5', 'Δ%', 'knum'], ['6', '6', 'BRKEVN', 'knum'], ['add', '+', 'nCr', 'kop']],
     [['rcl', 'RCL', null], ['1', '1', 'DATE', 'knum'], ['2', '2', 'ICONV', 'knum'], ['3', '3', 'PROFIT', 'knum'], ['eq', '=', 'ANS', 'keq']],
-    [['ce', 'CE|C', 'CLR WORK'], ['0', '0', 'MEM', 'knum'], ['.', '.', 'FORMAT', 'knum'], ['neg', '+|−', 'RESET', 'knum']],
+    [['ce', 'CE|C', 'CLR WORK'], ['0', '0', 'MEM', 'knum'], ['.', '·', 'FORMAT', 'knum'], ['neg', '+|−', 'RESET', 'knum']],
   ];
   const SECOND = {
     cpt: 'quit', enter: 'set', up: 'del', down: 'ins', n: 'xpy', iy: 'py', pv: 'amort', pmt: 'bgn', fv: 'clrtvm',
@@ -257,7 +257,7 @@
       this.el.className = 'ba2';
       this.el.tabIndex = 0;
       this.el.setAttribute('aria-label', 'BA II Plus Professional simulator');
-      this.el.innerHTML = '<div class="ba2-screen"><div class="ba2-ind"></div><div class="ba2-main"></div></div>' + this.keysHtml();
+      this.el.innerHTML = '<div class="ba2-bezel"><div class="ba2-screen"><div class="ba2-ind"></div><div class="ba2-main"></div></div></div>' + this.keysHtml();
       this.ind = this.el.querySelector('.ba2-ind');
       this.main = this.el.querySelector('.ba2-main');
       this.scr = this.el.querySelector('.ba2-screen');
@@ -280,6 +280,7 @@
       this.defaults();
       this.load();
       this.render();
+      if (document.fonts) document.fonts.ready.then(() => this.render()); // re-fit once the segment font arrives
     }
     keysHtml() {
       let h = '<div class="ba2-keys">';
@@ -377,7 +378,7 @@
       if (this.error) { if (k === 'ce') { this.error = null; this.x = 0; } return; }
       if (k === 'contrastUp' || k === 'contrastDown') return;
       if (this.rst) {
-        if (k === 'enter') { const c = this.contrast; this.defaults(); this.contrast = c; this.rst = 'done'; return; }
+        if (k === 'enter') { this.defaults(); this.rst = 'done'; return; } // factory defaults for everything
         if (k === 'quit' || k === 'ce') { this.rst = null; this.x = 0; return; }
         if (this.rst === 'done') this.rst = null; else return;
       }
@@ -953,6 +954,7 @@
       const f = this.fmt;
       let lbl = '', mark = '', val = '', sign = false;
       const flags = { '2nd': this.second, INV: this.inv, HYP: this.hyp, COMPUTE: false, ENTER: false, SET: false, '↑': false, '↓': false, DEL: false, INS: false, BGN: this.tvm.bgn, RAD: f.rad };
+      // '↑'/'↓' share one spot on the LCD; they're joined when rendered.
       const numText = (x) => fmtNum(x, f);
       const entryText = () => {
         const e = this.entry === '' ? '0' : this.entry;
@@ -993,8 +995,24 @@
         val = this.entry !== null ? entryText() : numText(this.x);
       }
       if (val.startsWith('-')) { sign = true; val = val.slice(1); }
-      this.ind.innerHTML = Object.entries(flags).map(([k, on]) => `<span class="${on ? 'on' : ''}">${k}</span>`).join('');
-      this.main.innerHTML = `<span class="ba2-lbl">${lbl}</span><span class="ba2-mk">${mark}</span><span class="ba2-val"><span class="ba2-neg">${sign ? '-' : ''}</span>${val}</span>`;
+      const ind = (k, on) => `<span class="${on ? 'on' : ''}">${k}</span>`;
+      this.ind.innerHTML = ['2nd', 'INV', 'HYP', 'COMPUTE', 'ENTER', 'SET'].map((k) => ind(k, flags[k])).join('')
+        + `<span class="ud"><span class="${flags['↑'] ? 'on' : ''}">↑</span><span class="${flags['↓'] ? 'on' : ''}">↓</span></span>`
+        + ['DEL', 'INS', 'BGN', 'RAD'].map((k) => ind(k, flags[k])).join('')
+        + `<span class="mk on">${mark}</span>`;
+      // Numbers use seven-segment digits; words (settings, Error, dates with weekdays) use fourteen-segment letters.
+      const numeric = /^[0-9.,\s]+$/.test(val);
+      if (numeric) { // the LCD always lights the decimal point, even after whole numbers ("1,234,567,890.")
+        const dp = f.eurSep ? ',' : '.', [mant, ...exp] = val.split(' ');
+        if (!mant.includes(dp)) val = [mant + dp, ...exp].join(' ');
+      }
+      const digits = numeric ? val.replace(/,/g, '<span class="sep">,</span>') : val;
+      this.main.innerHTML = `<span class="ba2-lbl">${lbl.replace('=', '<span class="eq">=</span>')}</span>`
+        + `<span class="ba2-val${numeric ? '' : ' txt'}"><span class="ba2-neg">${sign ? '-' : ''}</span>${digits}</span>`;
+      // Long values with a label: shrink the digits just enough to fit the screen.
+      const ve = this.main.querySelector('.ba2-val');
+      const base = parseFloat(getComputedStyle(ve).fontSize) || 30;
+      for (let px = base; px > 14 && this.main.scrollWidth > this.main.clientWidth; px--) ve.style.fontSize = px - 1 + 'px';
       this.lbl = lbl;
       this.shown = (sign ? '-' : '') + val;
     }

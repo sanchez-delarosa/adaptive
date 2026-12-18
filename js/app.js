@@ -86,7 +86,16 @@
 
     const [navOpen, setNavOpen] = useState(() => window.innerWidth >= 992);
     const [calcOpen, setCalcOpen] = useState(() => localStorage.getItem('adaptive.calc.open') === '1');
-    const toggleCalc = useCallback(() => setCalcOpen((o) => { localStorage.setItem('adaptive.calc.open', o ? '0' : '1'); return !o; }), []);
+    const [calcModel, setCalcModel] = useState(() => (CALC_MODELS[localStorage.getItem('adaptive.calc.model')] ? localStorage.getItem('adaptive.calc.model') : 'ti30xs'));
+    const setOpen = (o) => { localStorage.setItem('adaptive.calc.open', o ? '1' : '0'); setCalcOpen(o); };
+    const toggleCalc = () => setOpen(!calcOpen);
+    // Each top-bar calculator button opens its calculator, switches to it, or closes it if it's already showing.
+    const openCalc = (m) => {
+      if (calcOpen && calcModel === m) return setOpen(false);
+      localStorage.setItem('adaptive.calc.model', m);
+      setCalcModel(m);
+      setOpen(true);
+    };
 
     if (err) return html`<main class="page-body"><div class="card error">Something went wrong: ${err}</div></main>`;
     if (!st) return html`<main class="page-body"><p>Loading…</p></main>`;
@@ -110,8 +119,8 @@
     const showNav = !inSession;
 
     return html`
-      <${Topbar} st=${st} reload=${reload} locked=${inSession} onToggle=${() => setNavOpen(!navOpen)} calcOpen=${calcOpen} onCalc=${toggleCalc} />
-      ${calcOpen && html`<${CalcPanel} onClose=${toggleCalc} />`}
+      <${Topbar} st=${st} reload=${reload} locked=${inSession} onToggle=${() => setNavOpen(!navOpen)} calc=${calcOpen && calcModel} onCalc=${openCalc} />
+      ${calcOpen && html`<${CalcPanel} model=${calcModel} onClose=${toggleCalc} />`}
       <div class=${'layout' + (showNav && navOpen ? ' nav-open' : '') + (showNav ? '' : ' no-nav')}>
         ${showNav && html`<${Sidenav} st=${st} current=${parts[0] || ''} onNavigate=${closeOnMobile} />`}
         ${showNav && navOpen && html`<div class="nav-scrim" onClick=${() => setNavOpen(false)}></div>`}
@@ -124,7 +133,7 @@
   }
 
   // ---- layout: top bar, side navigation, page header ----------------------
-  function Topbar({ st, reload, locked, onToggle, calcOpen, onCalc }) {
+  function Topbar({ st, reload, locked, onToggle, calc, onCalc }) {
     async function switchExam(e) {
       await db.put('kv', { key: 'currentExam', value: e.target.value });
       go('#/');
@@ -142,7 +151,12 @@
           Adaptive
         </a>
         <div class="spacer"></div>
-        <button class=${'icon-btn calc-btn' + (calcOpen ? ' on' : '')} onClick=${onCalc} title="Calculator (TI-30XS MultiView or BA II Plus Professional)" aria-label="Calculator" aria-pressed=${calcOpen}><${Icon} name="calc" size=${20} /></button>
+        <div class="calc-btns">
+          ${Object.entries(CALC_MODELS).map(([id, m]) => html`
+            <button class=${'calc-btn' + (calc === id ? ' on' : '')} onClick=${() => onCalc(id)} title=${(calc === id ? 'Close the ' : 'Open the ') + m.name + ' calculator'} aria-pressed=${calc === id}>
+              <${Icon} name="calc" size=${17} /><span>${m.short}</span>
+            </button>`)}
+        </div>
         <label class="exam-picker">
           <${Icon} name="layers" size=${16} />
           <select value=${st.examId} onChange=${switchExam} disabled=${locked} title="Exam">
@@ -514,17 +528,16 @@
     ba2pro: { name: 'BA II Plus Professional', short: 'BA II Plus', make: () => new App.calc.BA2Pro(), reset: (c) => { c.press('reset'); c.press('enter'); } },
   };
   const calcInstances = {};
-  function CalcPanel({ onClose }) {
+  function CalcPanel({ model, onClose }) {
     const host = useRef(null), panel = useRef(null);
     const [pos, setPos] = useState(() => { try { return JSON.parse(localStorage.getItem('adaptive.calc.pos')); } catch (e) { return null; } });
-    const [model, setModel] = useState(() => (CALC_MODELS[localStorage.getItem('adaptive.calc.model')] ? localStorage.getItem('adaptive.calc.model') : 'ti30xs'));
     const calcInstance = calcInstances[model] || (calcInstances[model] = CALC_MODELS[model].make());
     useEffect(() => {
       host.current.appendChild(calcInstance.el);
+      calcInstance.render(); // lay out again now that the calculator is on the page
       calcInstance.focus();
       return () => calcInstance.el.remove();
     }, [model]);
-    function pick(m) { localStorage.setItem('adaptive.calc.model', m); setModel(m); }
     // Docked: a full-height panel on the right that the page makes room for. Windowed: floating and draggable.
     const [docked, setDocked] = useState(() => localStorage.getItem('adaptive.calc.dock') !== 'window');
     useEffect(() => {
@@ -564,9 +577,7 @@
     const style = pos && !docked ? `left:${pos.x}px;top:${pos.y}px;right:auto;bottom:auto` : '';
     return html`<div class=${'calc-float ' + (docked ? 'docked' : 'windowed')} ref=${panel} style=${style} role="dialog" aria-label=${CALC_MODELS[model].name + ' simulator'}>
       <div class="calc-head" onPointerDown=${startDrag}>
-        <div class="calc-tabs" role="tablist">
-          ${Object.entries(CALC_MODELS).map(([id, m]) => html`<button role="tab" aria-selected=${id === model} class=${id === model ? 'on' : ''} onClick=${() => pick(id)} title=${m.name}>${m.short}</button>`)}
-        </div>
+        <span>${CALC_MODELS[model].name}</span>
         <span class="spacer"></span>
         <button onClick=${resetCalc} title="Reset the calculator">Reset</button>
         <button class="calc-dock-btn" onClick=${toggleDock} title=${docked ? 'Undock: float the calculator in a window you can move' : 'Dock the calculator to the right side'} aria-label=${docked ? 'Undock calculator' : 'Dock calculator'}>
