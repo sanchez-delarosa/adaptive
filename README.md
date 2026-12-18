@@ -60,6 +60,12 @@ Each exam can have reference material, opened with the **Tables** button on the 
 
 Uploaded files are stored in the browser with everything else and are included in backups.
 
+## Calculator
+
+The calculator button in the top bar (and **Calculator** on the exam and quiz screens) opens a TI-30XS MultiView simulator, one of the calculators the SOA allows. It docks at the right; drag its title bar to move it. Click its keys, or type digits, `+ - * / ^ ( )`, Enter, Backspace (delete), Esc (clear) and the arrow keys while it has focus. Its memory, history, lists and settings are kept in the browser, like the real one keeps them when switched off.
+
+What it covers, following TI's guidebook: MathPrint and Classic modes, exact answers (fractions, square roots, multiples of π) with the ◂▸ toggle, Float/Fix/Sci/Eng, angle modes and DMS, the PRB, angle, data, stat, table, recall, constant (K) and reset menus, three data lists with formulas, 1-Var and 2-Var statistics with linear regression, and TI's error messages. It is original code that models the calculator's behaviour; it is not TI software, so check anything surprising against your own calculator.
+
 ## Question file format
 
 ```json
@@ -121,6 +127,7 @@ For written exams such as ASTAM, a question can have parts instead of choices:
 - `js/db.js`: browser storage (IndexedDB)
 - `js/render.js`: Markdown + LaTeX rendering
 - `js/exams.js`: built-in exam definitions
+- `js/calc/ti30xs.js`, `css/calc.css`: TI-30XS MultiView simulator
 - `data/`: your question files (git-ignored, except the README and examples)
 - `tools/validate_questions.py`: checks question files before import
 - `CONVERTING.md`: how to turn PDFs into question files

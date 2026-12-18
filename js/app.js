@@ -85,6 +85,8 @@
     useEffect(() => { reload(); }, []);
 
     const [navOpen, setNavOpen] = useState(() => window.innerWidth >= 992);
+    const [calcOpen, setCalcOpen] = useState(() => localStorage.getItem('adaptive.calc.open') === '1');
+    const toggleCalc = useCallback(() => setCalcOpen((o) => { localStorage.setItem('adaptive.calc.open', o ? '0' : '1'); return !o; }), []);
 
     if (err) return html`<main class="page-body"><div class="card error">Something went wrong: ${err}</div></main>`;
     if (!st) return html`<main class="page-body"><p>Loading…</p></main>`;
@@ -94,7 +96,7 @@
     const inSession = parts[0] === 'session' || parts[0] === 'grade';
     const closeOnMobile = () => { if (window.innerWidth < 992) setNavOpen(false); };
     let page;
-    if (parts[0] === 'session') page = html`<${Runner} key=${parts[1]} st=${st} id=${parts[1]} reload=${reload} />`;
+    if (parts[0] === 'session') page = html`<${Runner} key=${parts[1]} st=${st} id=${parts[1]} reload=${reload} calcOpen=${calcOpen} onCalc=${toggleCalc} />`;
     else if (parts[0] === 'results') page = html`<${Results} key=${parts[1]} st=${st} id=${parts[1]} />`;
     else if (parts[0] === 'grade') page = html`<${Grader} key=${parts[1]} st=${st} id=${parts[1]} reload=${reload} />`;
     else if (parts[0] === 'exam') page = html`<${ExamSetup} st=${st} reload=${reload} />`;
@@ -108,8 +110,9 @@
     const showNav = !inSession;
 
     return html`
-      <${Topbar} st=${st} reload=${reload} locked=${inSession} onToggle=${() => setNavOpen(!navOpen)} />
-      <div class=${'layout' + (showNav && navOpen ? ' nav-open' : '') + (showNav ? '' : ' no-nav')}>
+      <${Topbar} st=${st} reload=${reload} locked=${inSession} onToggle=${() => setNavOpen(!navOpen)} calcOpen=${calcOpen} onCalc=${toggleCalc} />
+      ${calcOpen && html`<${CalcPanel} onClose=${toggleCalc} />`}
+      <div class=${'layout' + (showNav && navOpen ? ' nav-open' : '') + (showNav ? '' : ' no-nav') + (calcOpen ? ' calc-open' : '')}>
         ${showNav && html`<${Sidenav} st=${st} current=${parts[0] || ''} onNavigate=${closeOnMobile} />`}
         ${showNav && navOpen && html`<div class="nav-scrim" onClick=${() => setNavOpen(false)}></div>`}
         <div class="layout-content">
@@ -121,7 +124,7 @@
   }
 
   // ---- layout: top bar, side navigation, page header ----------------------
-  function Topbar({ st, reload, locked, onToggle }) {
+  function Topbar({ st, reload, locked, onToggle, calcOpen, onCalc }) {
     async function switchExam(e) {
       await db.put('kv', { key: 'currentExam', value: e.target.value });
       go('#/');
@@ -139,6 +142,7 @@
           Adaptive
         </a>
         <div class="spacer"></div>
+        <button class=${'icon-btn calc-btn' + (calcOpen ? ' on' : '')} onClick=${onCalc} title="Calculator (TI-30XS MultiView)" aria-label="Calculator" aria-pressed=${calcOpen}><${Icon} name="calc" size=${20} /></button>
         <label class="exam-picker">
           <${Icon} name="layers" size=${16} />
           <select value=${st.examId} onChange=${switchExam} disabled=${locked} title="Exam">
@@ -229,6 +233,7 @@
     layers: html`<polygon points="12,3 22,8 12,13 2,8" /><polyline points="2,13 12,18 22,13" />`,
     award: html`<circle cx="12" cy="9" r="6" /><polyline points="8.5,14 7,22 12,19 17,22 15.5,14" />`,
     arrow: html`<line x1="5" y1="12" x2="19" y2="12" /><polyline points="13,6 19,12 13,18" />`,
+    calc: html`<rect x="5" y="2" width="14" height="20" rx="2" /><rect x="8" y="5" width="8" height="4" rx="1" /><line x1="9" y1="13" x2="9" y2="13.01" /><line x1="12" y1="13" x2="12" y2="13.01" /><line x1="15" y1="13" x2="15" y2="13.01" /><line x1="9" y1="17" x2="9" y2="17.01" /><line x1="12" y1="17" x2="12" y2="17.01" /><line x1="15" y1="17" x2="15" y2="17.01" />`,
   };
   function Icon({ name, size = 24 }) {
     return html`<svg class="icon" viewBox="0 0 24 24" width=${size} height=${size} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -503,6 +508,60 @@
     </aside>`;
   }
 
+  // ---- calculator (floating, draggable; keeps its memory between questions) --
+  let calcInstance = null;
+  function CalcPanel({ onClose }) {
+    const host = useRef(null), panel = useRef(null);
+    const [pos, setPos] = useState(() => { try { return JSON.parse(localStorage.getItem('adaptive.calc.pos')); } catch (e) { return null; } });
+    useEffect(() => {
+      if (!calcInstance) calcInstance = new App.calc.TI30XS();
+      host.current.appendChild(calcInstance.el);
+      calcInstance.focus();
+      return () => calcInstance.el.remove();
+    }, []);
+    // Keep the panel on screen when the window shrinks.
+    useEffect(() => {
+      const fit = () => setPos((p) => p && clampPos(p, panel.current));
+      fit();
+      addEventListener('resize', fit);
+      return () => removeEventListener('resize', fit);
+    }, []);
+    function startDrag(e) {
+      if (e.target.closest('button') || window.innerWidth <= 600) return;
+      const r = panel.current.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      const move = (ev) => setPos(clampPos({ x: ev.clientX - dx, y: ev.clientY - dy }, panel.current));
+      const up = () => {
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', up);
+        setPos((p) => { if (p) localStorage.setItem('adaptive.calc.pos', JSON.stringify(p)); return p; });
+      };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+      e.preventDefault();
+    }
+    function resetCalc() {
+      if (!confirm('Reset the calculator? This clears its memory, history, lists and settings, like 2nd reset.')) return;
+      calcInstance.press('reset');
+      calcInstance.press('2');
+      calcInstance.focus();
+    }
+    const style = pos ? `left:${pos.x}px;top:${pos.y}px;right:auto;bottom:auto` : '';
+    return html`<div class="calc-float" ref=${panel} style=${style} role="dialog" aria-label="Calculator">
+      <div class="calc-head" onPointerDown=${startDrag}>
+        <span>TI-30XS MultiView</span><span class="muted">simulator</span>
+        <span class="spacer"></span>
+        <button onClick=${resetCalc} title="Reset the calculator">Reset</button>
+        <button onClick=${onClose} title="Close" aria-label="Close calculator">✕</button>
+      </div>
+      <div ref=${host}></div>
+      <div class="calc-hint">Click the keys, or type: digits, <kbd>+ − * / ^ ( )</kbd>, <kbd>Enter</kbd>, <kbd>Backspace</kbd> delete, <kbd>Esc</kbd> clear, arrows. Memory carries over between questions.</div>
+    </div>`;
+  }
+  function clampPos(p, el) {
+    const w = el ? el.offsetWidth : 304, h = el ? el.offsetHeight : 600;
+    return { x: Math.max(4, Math.min(p.x, innerWidth - w - 4)), y: Math.max(4, Math.min(p.y, innerHeight - Math.min(h, 120))) };
+  }
+
   // ---- written-answer questions (self-graded) ------------------------------
   const fmtNum = (x) => (Number.isInteger(x) ? String(x) : x.toFixed(1));
   const gradeLabel = (g) => (E.GRADES.find((x) => x.value === g) || {}).label;
@@ -553,7 +612,7 @@
   }
 
   // ---- running a session --------------------------------------------------
-  function Runner({ st, id, reload }) {
+  function Runner({ st, id, reload, calcOpen, onCalc }) {
     const orig = st.sessions.find((s) => s.id === id);
     const [s, setS] = useState(orig);
     const [idx, setIdx] = useState(0);
@@ -668,6 +727,7 @@
         <div class="spacer"></div>
         ${isExam && html`<div class=${'timer' + (remaining < 600 ? ' warn' : '')} title="Time remaining">${fmtDur(remaining)}</div>`}
         ${hasRefs && html`<button class=${'btn' + (showRef ? ' on' : '')} onClick=${() => setShowRef(!showRef)}>${showRef ? 'Hide tables' : 'Tables'}</button>`}
+        <button class=${'btn' + (calcOpen ? ' on' : '')} onClick=${onCalc}>${calcOpen ? 'Hide calculator' : 'Calculator'}</button>
         <button class=${'btn' + (s.flagged[qid] ? ' flagged' : '')} onClick=${toggleFlag}>${s.flagged[qid] ? '★ Flagged' : '☆ Flag'}</button>
         <button class="btn primary" onClick=${() => submit(false)}>${isExam ? 'Submit exam' : 'End quiz'}</button>
       </div>
