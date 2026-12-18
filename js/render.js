@@ -17,6 +17,8 @@ window.App = window.App || {};
     s = s.replace(/\\\(([\s\S]+?)\\\)|\$([^$\n]+?)\$/g, (m, a, b) => keep(a != null ? a : b, false));
 
     let out = inline ? marked.parseInline(s) : marked.parse(s);
+    // In short inline text (answer choices) a line break is always intentional, e.g. one region per line.
+    if (inline) out = out.replace(/\n/g, '<br>');
     out = out.replace(/@@MATH(\d+)@@/g, (m, i) => {
       const it = math[+i];
       const tex = it.tex.replace(/@@DOLLAR@@/g, '\\$');
