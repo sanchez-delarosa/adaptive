@@ -22,4 +22,22 @@ App.builtinExams = [
       { id: 'normal', type: 'builtin', builtin: 'normal-table', name: 'Normal table' },
     ],
   },
+  {
+    id: 'FM',
+    name: 'Exam FM — Financial Mathematics',
+    numQuestions: 35,
+    durationMin: 150,
+    builtin: true,
+    topics: [
+      { id: 'time-value', name: 'Time Value of Money', min: 10, max: 15 },
+      { id: 'annuities', name: 'Annuities / Cash Flows with Non-Contingent Payments', min: 15, max: 20 },
+      { id: 'loans', name: 'Loans', min: 10, max: 20 },
+      { id: 'bonds', name: 'Bonds', min: 10, max: 20 },
+      { id: 'cash-flows-portfolios', name: 'General Cash Flows and Portfolios', min: 15, max: 20 },
+      { id: 'immunization', name: 'Immunization', min: 10, max: 15 },
+      { id: 'swaps', name: 'Interest Rate Swaps', min: 0, max: 10 },
+      { id: 'interest-determinants', name: 'Determinants of Interest Rates', min: 0, max: 10 },
+    ],
+    references: [],
+  },
 ];
