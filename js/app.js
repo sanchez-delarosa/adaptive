@@ -84,12 +84,15 @@
     }, []);
     useEffect(() => { reload(); }, []);
 
-    if (err) return html`<main class="wrap"><div class="card error">Something went wrong: ${err}</div></main>`;
-    if (!st) return html`<main class="wrap"><p>Loading…</p></main>`;
+    const [navOpen, setNavOpen] = useState(() => window.innerWidth >= 992);
+
+    if (err) return html`<main class="page-body"><div class="card error">Something went wrong: ${err}</div></main>`;
+    if (!st) return html`<main class="page-body"><p>Loading…</p></main>`;
 
     const [path, query] = parseHash(hash);
     const parts = path.split('/').filter(Boolean);
     const inSession = parts[0] === 'session';
+    const closeOnMobile = () => { if (window.innerWidth < 992) setNavOpen(false); };
     let page;
     if (parts[0] === 'session') page = html`<${Runner} key=${parts[1]} st=${st} id=${parts[1]} reload=${reload} />`;
     else if (parts[0] === 'results') page = html`<${Results} key=${parts[1]} st=${st} id=${parts[1]} />`;
@@ -100,40 +103,112 @@
     else if (parts[0] === 'settings') page = html`<${Settings} st=${st} reload=${reload} />`;
     else page = html`<${Dashboard} st=${st} />`;
 
+    const meta = pageMeta(parts, st);
+    const showNav = !inSession;
+
     return html`
-      <${Header} st=${st} reload=${reload} locked=${inSession} current=${parts[0] || ''} />
-      <main class="wrap">${page}</main>`;
+      <${Topbar} st=${st} reload=${reload} locked=${inSession} onToggle=${() => setNavOpen(!navOpen)} />
+      <div class=${'layout' + (showNav && navOpen ? ' nav-open' : '') + (showNav ? '' : ' no-nav')}>
+        ${showNav && html`<${Sidenav} st=${st} current=${parts[0] || ''} onNavigate=${closeOnMobile} />`}
+        ${showNav && navOpen && html`<div class="nav-scrim" onClick=${() => setNavOpen(false)}></div>`}
+        <div class="layout-content">
+          <${PageHeader} ...${meta} />
+          <main class=${'page-body' + (meta.compact ? ' compact' : '')}>${page}</main>
+          <footer class="footer"><span>Adaptive · personal practice for actuarial exams</span><span>Your data stays in this browser</span></footer>
+        </div>
+      </div>`;
   }
 
-  function Header({ st, reload, locked, current }) {
+  // ---- layout: top bar, side navigation, page header ----------------------
+  function Topbar({ st, reload, locked, onToggle }) {
     async function switchExam(e) {
       await db.put('kv', { key: 'currentExam', value: e.target.value });
       go('#/');
       await reload();
     }
-    const link = (href, label, key) => html`<a href=${href} class=${current === key ? 'active' : ''}>${label}</a>`;
     return html`
-      <header class="top"><div class="wrap row">
+      <nav class="topnav">
+        ${!locked && html`<button class="icon-btn" onClick=${onToggle} title="Toggle menu" aria-label="Toggle menu"><${Icon} name="menu" size=${20} /></button>`}
         <a class="brand" href="#/">
-          <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
-            <rect x="2" y="15" width="6" height="11" rx="3" fill="#30c4ae" />
-            <rect x="11" y="9" width="6" height="17" rx="3" fill="#ffffff" />
-            <rect x="20" y="2" width="6" height="24" rx="3" fill="#f35b3d" />
+          <svg class="brand-mark" viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+            <rect x="2" y="15" width="6" height="11" rx="2" fill="#6900c7" />
+            <rect x="11" y="9" width="6" height="17" rx="2" fill="#3460f0" />
+            <rect x="20" y="2" width="6" height="24" rx="2" fill="#0061f2" />
           </svg>
-          <span>ADAPTIVE</span>
+          Adaptive
         </a>
-        ${!locked && html`<nav>
-          ${link('#/', 'Dashboard', '')}${link('#/exam', 'Exam', 'exam')}${link('#/quiz', 'Quiz', 'quiz')}${link('#/bank', 'Questions', 'bank')}${link('#/settings', 'Settings', 'settings')}
-        </nav>`}
         <div class="spacer"></div>
-        <select class="exam-select" value=${st.examId} onChange=${switchExam} disabled=${locked} title="Exam">
-          ${st.exams.map((e) => html`<option value=${e.id}>${e.name}</option>`)}
-        </select>
-      </div></header>`;
+        <label class="exam-picker">
+          <${Icon} name="layers" size=${16} />
+          <select value=${st.examId} onChange=${switchExam} disabled=${locked} title="Exam">
+            ${st.exams.map((e) => html`<option value=${e.id}>${e.name}</option>`)}
+          </select>
+        </label>
+      </nav>`;
   }
 
-  // ---- dashboard ----------------------------------------------------------
-  // Small line icons (24x24, stroke-based).
+  function Sidenav({ st, current, onNavigate }) {
+    const item = (href, icon, label, key) => html`
+      <a href=${href} class=${'side-link' + (current === key ? ' active' : '')} onClick=${onNavigate}>
+        <span class="side-icon"><${Icon} name=${icon} size=${16} /></span>${label}
+      </a>`;
+    const n = st.questions.length;
+    return html`
+      <aside class="sidenav">
+        <div class="side-menu">
+          <div class="side-heading">Core</div>
+          ${item('#/', 'activity', 'Dashboard', '')}
+          <div class="side-heading">Practice</div>
+          ${item('#/exam', 'clipboard', 'Exam', 'exam')}
+          ${item('#/quiz', 'zap', 'Quiz', 'quiz')}
+          <div class="side-heading">Manage</div>
+          ${item('#/bank', 'database', 'Questions', 'bank')}
+          ${item('#/settings', 'settings', 'Settings', 'settings')}
+        </div>
+        <div class="side-footer">
+          <div class="side-footer-sub">Studying:</div>
+          <div class="side-footer-title">${st.exam.name}</div>
+          <div class="side-footer-sub">${n} question${n === 1 ? '' : 's'} · level ${st.profile.level.toFixed(2)}</div>
+        </div>
+      </aside>`;
+  }
+
+  function pageMeta(parts, st) {
+    const { exam, profile, questions } = st;
+    switch (parts[0]) {
+      case 'session': {
+        const s = st.sessions.find((x) => x.id === parts[1]);
+        const isExam = s && s.kind === 'exam';
+        return { icon: isExam ? 'clipboard' : 'zap', title: isExam ? (s.custom ? 'Custom exam' : 'Exam in progress') : 'Quiz', subtitle: exam.name, compact: true };
+      }
+      case 'results': return { icon: 'check-circle', title: 'Results', subtitle: 'Review every question and its solution' };
+      case 'exam': return { icon: 'clipboard', title: 'Practice exam', subtitle: 'Timed, adaptive exams that move your level' };
+      case 'quiz': return { icon: 'zap', title: 'Quiz', subtitle: 'Untimed practice with instant feedback' };
+      case 'bank':
+        if (parts[1] === 'edit') return { icon: 'edit', title: parts[2] === 'new' ? 'New question' : 'Edit question', subtitle: 'Markdown and LaTeX, with a live preview' };
+        return { icon: 'database', title: 'Questions', subtitle: `${questions.length} questions for ${exam.name}` };
+      case 'settings': return { icon: 'settings', title: 'Settings', subtitle: 'Engine, exam definitions and reference material' };
+      default: return {
+        icon: 'activity', title: 'Dashboard', subtitle: `${exam.name} overview`,
+        aside: questions.length ? html`<div class="header-pill"><${Icon} name="target" size=${16} /> Next exam at difficulty ${profile.level.toFixed(1)}</div>` : null,
+      };
+    }
+  }
+
+  function PageHeader({ icon, title, subtitle, aside, compact }) {
+    return html`
+      <header class=${'page-header' + (compact ? ' compact' : '')}>
+        <div class="page-header-inner">
+          <div>
+            <h1 class="page-header-title"><span class="page-header-icon"><${Icon} name=${icon} size=${compact ? 22 : 30} /></span>${title}</h1>
+            ${subtitle && html`<div class="page-header-subtitle">${subtitle}</div>`}
+          </div>
+          ${aside}
+        </div>
+      </header>`;
+  }
+
+  // ---- icons (24x24 line icons, drawn for this app) ------------------------
   const ICONS = {
     target: html`<circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.5" />`,
     trend: html`<polyline points="3,17 9,11 13,15 21,7" /><polyline points="15,7 21,7 21,13" />`,
@@ -141,10 +216,30 @@
     play: html`<circle cx="12" cy="12" r="10" /><polygon points="10,8 16,12 10,16" />`,
     chart: html`<line x1="5" y1="20" x2="5" y2="12" /><line x1="12" y1="20" x2="12" y2="6" /><line x1="19" y1="20" x2="19" y2="10" />`,
     history: html`<polyline points="3,4 3,9 8,9" /><path d="M3.5 9A9 9 0 1 1 3 12" /><polyline points="12,7 12,12 15,14" />`,
+    activity: html`<polyline points="22,12 18,12 15,21 9,3 6,12 2,12" />`,
+    clipboard: html`<rect x="5" y="4" width="14" height="18" rx="2" /><rect x="9" y="2" width="6" height="4" rx="1" /><line x1="9" y1="12" x2="15" y2="12" /><line x1="9" y1="16" x2="13" y2="16" />`,
+    zap: html`<polygon points="13,2 4,14 11,14 10,22 20,9 13,9" />`,
+    database: html`<ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />`,
+    settings: html`<circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1" />`,
+    menu: html`<line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="20" y2="18" />`,
+    edit: html`<path d="M4 20h4L19 9l-4-4L4 16z" /><line x1="13" y1="7" x2="17" y2="11" />`,
+    'check-circle': html`<circle cx="12" cy="12" r="10" /><polyline points="8,12 11,15 16,9" />`,
+    layers: html`<polygon points="12,3 22,8 12,13 2,8" /><polyline points="2,13 12,18 22,13" />`,
+    award: html`<circle cx="12" cy="9" r="6" /><polyline points="8.5,14 7,22 12,19 17,22 15.5,14" />`,
+    arrow: html`<line x1="5" y1="12" x2="19" y2="12" /><polyline points="13,6 19,12 13,18" />`,
   };
   function Icon({ name, size = 24 }) {
     return html`<svg class="icon" viewBox="0 0 24 24" width=${size} height=${size} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
   }
+
+  function Card({ title, icon, children, cls }) {
+    return html`<div class=${'card has-header ' + (cls || '')}>
+      <div class="card-header">${icon && html`<${Icon} name=${icon} size=${16} />`}${title}</div>
+      <div class="card-body">${children}</div>
+    </div>`;
+  }
+
+  // ---- dashboard ----------------------------------------------------------
 
   function Ring({ value }) {
     const r = 52, c = 2 * Math.PI * r, frac = Math.max(0, Math.min(1, value / 10));
@@ -193,90 +288,80 @@
     const answered = attempts.filter((a) => a.answer).length;
 
     if (!questions.length) return html`
-      <section class="hero">
-        <div class="hero-text">
-          <div class="eyebrow">${exam.name}</div>
-          <h1>Bring your questions. <span class="hl">Practice adaptively.</span></h1>
-          <p>There are no questions for this exam yet. This app doesn't include any: import a question file (to try it out, use <code>data/example-p.json</code> from the project) or write questions yourself.</p>
-          <div class="row gap"><a class="btn primary lg" href="#/bank">Import questions</a><a class="btn dark lg" href="#/bank/edit/new">Write a question</a></div>
-          <p class="hero-note">Your questions and results are stored only in this browser. See CONVERTING.md for turning PDFs into question files.</p>
+      <div class="card welcome">
+        <div class="welcome-body">
+          <div>
+            <h2 class="welcome-title">Bring your questions, practice adaptively</h2>
+            <p>There are no questions for <strong>${exam.name}</strong> yet. This app doesn't include any: import a question file (to try it out, use <code>data/example-p.json</code> from the project) or write questions yourself.</p>
+            <div class="row gap"><a class="btn primary" href="#/bank">Import questions</a><a class="btn outline" href="#/bank/edit/new">Write a question</a></div>
+            <p class="muted small">Your questions and results are stored only in this browser. See CONVERTING.md for turning PDFs into question files.</p>
+          </div>
         </div>
-      </section>`;
+      </div>`;
 
     const counted = exams.filter((s) => s.counted);
     const last = counted[0];
+    const barColor = (score) => (score >= 80 ? 'success' : score >= 60 ? 'primary' : score >= 40 ? 'warning' : 'danger');
+
+    const stat = (color, icon, label, value, href, linkText) => html`
+      <div class=${'stat-card ' + color}>
+        <div class="stat-body">
+          <div>
+            <div class="stat-label">${label}</div>
+            <div class="stat-value">${value}</div>
+          </div>
+          <span class="stat-icon"><${Icon} name=${icon} size=${42} /></span>
+        </div>
+        <a class="stat-footer" href=${href}>${linkText}<${Icon} name="arrow" size=${14} /></a>
+      </div>`;
 
     return html`
-      <section class="hero">
-        <div class="hero-text">
-          <div class="eyebrow">${exam.name}</div>
-          <h1>Your level is <span class="hl">${profile.level.toFixed(2)}</span></h1>
-          <p>Your next exam is built around difficulty ${profile.level.toFixed(1)}. Score above ${st.settings.high}% to move up${last ? html`; your last exam scored ${fmtPct(last.scorePct)}` : ''}.</p>
-          <div class="row gap">
-            ${active
-              ? html`<a class="btn primary lg" href=${'#/session/' + active.id}>Resume ${active.kind === 'exam' ? 'exam' : 'quiz'}</a>`
-              : html`<a class="btn primary lg" href="#/exam">Take an exam</a>`}
-            <a class="btn dark lg" href="#/quiz">Start a quiz</a>
-          </div>
-          ${weakest && html`<a class="hero-link" href=${'#/quiz?topic=' + weakest.id}><${Icon} name="play" size=${22} /> Drill your weakest topic: ${weakest.name}</a>`}
-        </div>
-        <div class="hero-visual">
-          <div class="window">
-            <div class="window-bar"><i></i><i></i><i></i></div>
-            <div class="window-body">
-              <${Ring} value=${profile.level} />
-              <div class="window-stats">
-                <div><span class="ws-val">${m.overall}</span><span class="ws-label">Mastery</span></div>
-                <div><span class="ws-val">${counted.length}</span><span class="ws-label">Exams</span></div>
-                <div><span class="ws-val">${answered}</span><span class="ws-label">Answers</span></div>
-              </div>
+      <div class="card welcome">
+        <div class="welcome-body">
+          <div>
+            <h2 class="welcome-title">Your level is ${profile.level.toFixed(2)}</h2>
+            <p>Your next exam is built around difficulty ${profile.level.toFixed(1)}. Score above ${st.settings.high}% to move up and below ${st.settings.low}% to move down${last ? html`; your last exam scored ${fmtPct(last.scorePct)}` : ''}.</p>
+            <div class="row gap">
+              ${active
+                ? html`<a class="btn primary" href=${'#/session/' + active.id}>Resume ${active.kind === 'exam' ? 'exam' : 'quiz'}</a>`
+                : html`<a class="btn primary" href="#/exam">Take an exam</a>`}
+              <a class="btn outline" href="#/quiz">Start a quiz</a>
+              ${weakest && html`<a class="btn link" href=${'#/quiz?topic=' + weakest.id}>Drill weakest topic: ${weakest.name}</a>`}
             </div>
           </div>
+          <div class="welcome-visual"><${Ring} value=${profile.level} /></div>
         </div>
-      </section>
+      </div>
 
-      ${active && html`<div class="card notice row">
+      ${active && html`<div class="alert row">
+        <${Icon} name="clipboard" size=${18} />
         <div>You have an unfinished ${active.kind === 'exam' ? 'exam' : 'quiz'} from ${fmtDate(active.startedAt)}.</div>
-        <div class="spacer"></div><a class="btn primary" href=${'#/session/' + active.id}>Resume</a></div>`}
+        <div class="spacer"></div><a class="btn primary small" href=${'#/session/' + active.id}>Resume</a></div>`}
 
-      <div class="grid3 features">
-        <div class="card feature">
-          <div class="icon-circle teal"><${Icon} name="target" /></div>
-          <div class="label">Mastery</div>
-          <div class="big">${m.overall}<span class="muted small"> / 100</span></div>
-          <p class="muted small">Recent, difficulty-weighted accuracy across the syllabus.</p>
-        </div>
-        <div class="card feature">
-          <div class="icon-circle orange"><${Icon} name="trend" /></div>
-          <div class="label">Practice rating</div>
-          <div class="big">${profile.ability.toFixed(2)}</div>
-          <p class="muted small">Updated after every question you answer.</p>
-        </div>
-        <div class="card feature">
-          <div class="icon-circle red"><${Icon} name="book" /></div>
-          <div class="label">Question bank</div>
-          <div class="big">${questions.length}</div>
-          <a class="more-link" href="#/bank">Manage questions →</a>
-        </div>
+      <div class="stat-grid">
+        ${stat('primary', 'award', 'Level', profile.level.toFixed(2), '#/exam', 'Take an exam')}
+        ${stat('warning', 'target', 'Mastery', html`${m.overall}<small> / 100</small>`, weakest ? '#/quiz?topic=' + weakest.id : '#/quiz', weakest ? 'Drill weakest topic' : 'Start a quiz')}
+        ${stat('success', 'trend', 'Practice rating', profile.ability.toFixed(2), '#/quiz?filter=missed', 'Retry missed questions')}
+        ${stat('danger', 'database', 'Question bank', questions.length, '#/bank', 'Manage questions')}
       </div>
 
-      <div class="card">
-        <div class="card-head"><div class="icon-circle sm blue"><${Icon} name="chart" size=${18} /></div><h3>Mastery by topic</h3></div>
-        ${m.topics.map((t) => html`<div class="bar-row">
-          <div class="bar-label">${t.name}</div>
-          <div class="bar"><div class="fill" style=${'width:' + t.score + '%'}></div></div>
-          <div class="bar-val">${t.score}</div>
-          <div class="muted small bar-extra">${t.seen}/${t.pool} seen · ${t.seen ? Math.round(t.accuracy * 100) + '% weighted accuracy' : 'not started'}</div>
-        </div>`)}
+      <div class="grid2">
+        <${Card} title="Mastery by topic" icon="chart">
+          ${m.topics.map((t) => html`<div class="progress-item">
+            <div class="progress-head"><span>${t.name}</span><strong>${t.score}</strong></div>
+            <div class="progress"><div class=${'progress-bar ' + barColor(t.score)} style=${'width:' + t.score + '%'}></div></div>
+            <div class="muted small">${t.seen}/${t.pool} seen · ${t.seen ? Math.round(t.accuracy * 100) + '% weighted accuracy' : 'not started'}</div>
+          </div>`)}
+        <//>
+        <${Card} title="Level history" icon="trend">
+          <${LevelChart} sessions=${exams} />
+          <div class="chart-foot muted small">${counted.length} counted exam${counted.length === 1 ? '' : 's'} · ${answered} answers recorded</div>
+        <//>
       </div>
-      <div class="card">
-        <div class="card-head"><div class="icon-circle sm purple"><${Icon} name="trend" size=${18} /></div><h3>Level history</h3></div>
-        <${LevelChart} sessions=${exams} />
-      </div>
-      <div class="card">
-        <div class="card-head"><div class="icon-circle sm teal"><${Icon} name="history" size=${18} /></div><h3>Exam history</h3></div>
+
+      <${Card} title="Exam history" icon="history">
         <${HistoryTable} sessions=${exams} />
-      </div>`;
+      <//>`;
   }
 
   // ---- starting sessions --------------------------------------------------
@@ -314,7 +399,7 @@
 
     return html`
       <div class="card">
-        <h2>Practice exam</h2>
+        <h2>Exam options</h2>
         <div class="seg">
           <button class=${!custom ? 'on' : ''} onClick=${() => setCustom(false)}>Adaptive exam (counts toward level)</button>
           <button class=${custom ? 'on' : ''} onClick=${() => setCustom(true)}>Custom exam (doesn't count)</button>
@@ -360,7 +445,7 @@
 
     return html`
       <div class="card">
-        <h2>Quiz</h2>
+        <h2>Quiz options</h2>
         <p class="muted">Untimed practice with instant feedback. Quizzes update your mastery and question ratings, but not your level.</p>
         <h4>Topics</h4>
         <div class="chips">${exam.topics.map((t) => html`<label class=${'chip' + (topics.includes(t.id) ? ' on' : '')}><input type="checkbox" checked=${topics.includes(t.id)} onChange=${() => toggle(t.id)} />${t.name}</label>`)}</div>
@@ -704,7 +789,7 @@
     return html`
       <div class="card">
         <div class="row gap">
-          <h2 class="grow">Questions · ${exam.name}</h2>
+          <h2 class="grow">Question bank</h2>
           <a class="btn primary" href="#/bank/edit/new">Write a question</a>
           <button class="btn" onClick=${() => fileRef.current.click()}>Import JSON…</button>
           <input ref=${fileRef} type="file" accept=".json,application/json" multiple hidden onChange=${onImport} />
