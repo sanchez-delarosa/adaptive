@@ -4,12 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Adaptive</title>
-  <meta name="theme-color" content="#0061f2">
-  <!-- Metropolis font (SIL Open Font License), via Fontsource -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/metropolis@5/400.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/metropolis@5/500.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/metropolis@5/600.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/metropolis@5/700.css">
+  <meta name="theme-color" content="#6c5ce7">
+  <!-- Light or dark theme, set before the page draws so it doesn't flash -->
+  <script>document.documentElement.dataset.theme = localStorage.getItem('adaptive.theme') === 'dark' ? 'dark' : 'light';</script>
+  <!-- Plus Jakarta Sans (SIL Open Font License), via Fontsource -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/plus-jakarta-sans@5/400.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/plus-jakarta-sans@5/500.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/plus-jakarta-sans@5/600.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/plus-jakarta-sans@5/700.css">
   <!-- Bitcount Prop Single (SIL Open Font License), a 5x7 pixel font for the TI-30XS display -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/bitcount-prop-single@5/400.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/bitcount-prop-single@5/700.css">

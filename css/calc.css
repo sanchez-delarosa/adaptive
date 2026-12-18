@@ -2,21 +2,21 @@
 
 .calc-float {
   position: fixed; z-index: 1045; right: 12px; top: calc(var(--topnav-h) + 10px); width: 344px;
-  border-radius: 16px; box-shadow: 0 18px 50px rgba(20, 30, 60, .28), 0 2px 6px rgba(20, 30, 60, .12);
-  background: #fff; overflow: hidden;
+  border-radius: 14px; box-shadow: var(--shadow-lg), 0 0 0 1px var(--border);
+  background: var(--surface); overflow: hidden;
 }
 .calc-head {
-  display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 14px;
-  background: #eef2fb; color: #1f2d5c; font-size: .82rem; font-weight: 600;
+  display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px;
+  background: var(--surface); color: var(--heading); border-bottom: 1px solid var(--border); font-size: .82rem; font-weight: 600;
   cursor: move; user-select: none; touch-action: none;
 }
 .calc-head .muted { font-weight: 400; }
 .calc-head .spacer { flex: 1; }
 .calc-head button {
-  border: 0; background: transparent; color: #5a6b8c; cursor: pointer; border-radius: 6px;
-  padding: 3px 7px; font-size: .8rem;
+  border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 6px;
+  padding: 3px 7px; font: inherit; font-size: .8rem; font-weight: 500;
 }
-.calc-head button:hover { background: #dfe7f8; color: #1f2d5c; }
+.calc-head button:hover { background: var(--hover); color: var(--heading); }
 .calc-head .calc-dock-btn { display: inline-flex; align-items: center; padding: 4px 6px; }
 .calc-float.docked .calc-head { cursor: default; }
 
@@ -24,7 +24,7 @@
 @media (min-width: 601px) {
   .calc-float.docked {
     top: var(--topnav-h); right: 0; bottom: 0; left: auto; border-radius: 0; overflow-y: auto;
-    display: flex; flex-direction: column; box-shadow: -1px 0 0 #dfe3ec, -10px 0 30px rgba(20, 30, 60, .10);
+    display: flex; flex-direction: column; box-shadow: -1px 0 0 var(--border), -10px 0 30px rgba(20, 20, 40, .08);
   }
   .calc-float.docked .calc-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .calc-float.docked .ti30, .calc-float.docked .ba2 { flex: 1; display: flex; flex-direction: column; min-height: 520px; }
@@ -44,11 +44,11 @@
 
 .topnav .calc-btns { display: flex; gap: 6px; margin-right: 10px; }
 .topnav .calc-btn {
-  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 0; border-radius: 18px;
-  background: transparent; color: #4a5875; font-family: inherit; font-size: .8rem; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--muted); font-family: inherit; font-size: .8rem; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap;
 }
-.topnav .calc-btn:hover { background: #eef2fb; color: #1f2d5c; }
-.topnav .calc-btn.on { background: #d6e4fd; color: #1d4fa8; }
+.topnav .calc-btn:hover { background: var(--hover); color: var(--heading); }
+.topnav .calc-btn.on { background: var(--accent-soft); color: var(--accent); }
 @media (max-width: 600px) { .topnav .calc-btn span { display: none; } .topnav .calc-btn { padding: 0 9px; } }
 
 /* ==== BA II Plus Professional ==== */

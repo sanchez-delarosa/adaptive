@@ -85,6 +85,16 @@
     useEffect(() => { reload(); }, []);
 
     const [navOpen, setNavOpen] = useState(() => window.innerWidth >= 992);
+    // During an exam or quiz the sidebar is a closed-by-default overlay, so the question keeps the full width.
+    const [sessNav, setSessNav] = useState(false);
+    useEffect(() => setSessNav(false), [hash]);
+    const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light');
+    const toggleTheme = () => {
+      const t = theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+      localStorage.setItem('adaptive.theme', t);
+      setTheme(t);
+    };
     const [calcOpen, setCalcOpen] = useState(() => localStorage.getItem('adaptive.calc.open') === '1');
     const [calcModel, setCalcModel] = useState(() => (CALC_MODELS[localStorage.getItem('adaptive.calc.model')] ? localStorage.getItem('adaptive.calc.model') : 'ti30xs'));
     const setOpen = (o) => { localStorage.setItem('adaptive.calc.open', o ? '1' : '0'); setCalcOpen(o); };
@@ -116,14 +126,16 @@
     else page = html`<${Dashboard} st=${st} />`;
 
     const meta = pageMeta(parts, st);
-    const showNav = !inSession;
+    const open = inSession ? sessNav : navOpen;
+    const toggleNav = () => (inSession ? setSessNav(!sessNav) : setNavOpen(!navOpen));
+    const closeNav = () => (inSession ? setSessNav(false) : setNavOpen(false));
 
     return html`
-      <${Topbar} st=${st} reload=${reload} locked=${inSession} onToggle=${() => setNavOpen(!navOpen)} calc=${calcOpen && calcModel} onCalc=${openCalc} />
+      <${Topbar} st=${st} reload=${reload} locked=${inSession} withNav=${!inSession && navOpen} onToggle=${toggleNav} calc=${calcOpen && calcModel} onCalc=${openCalc} theme=${theme} onTheme=${toggleTheme} />
       ${calcOpen && html`<${CalcPanel} model=${calcModel} onClose=${toggleCalc} />`}
-      <div class=${'layout' + (showNav && navOpen ? ' nav-open' : '') + (showNav ? '' : ' no-nav')}>
-        ${showNav && html`<${Sidenav} st=${st} current=${parts[0] || ''} onNavigate=${closeOnMobile} />`}
-        ${showNav && navOpen && html`<div class="nav-scrim" onClick=${() => setNavOpen(false)}></div>`}
+      <div class=${'layout' + (open ? ' nav-open' : '') + (inSession ? ' nav-overlay' : '')}>
+        <${Sidenav} st=${st} current=${parts[0] || ''} onNavigate=${inSession ? closeNav : closeOnMobile} />
+        ${open && html`<div class="nav-scrim" onClick=${closeNav}></div>`}
         <div class="layout-content">
           <${PageHeader} ...${meta} />
           <main class=${'page-body' + (meta.compact ? ' compact' : '')}>${page}</main>
@@ -133,23 +145,29 @@
   }
 
   // ---- layout: top bar, side navigation, page header ----------------------
-  function Topbar({ st, reload, locked, onToggle, calc, onCalc }) {
+  function Brand() {
+    return html`<a class="brand" href="#/">
+      <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true">
+        <rect x="0" y="0" width="28" height="28" rx="8" fill="#6c5ce7" />
+        <rect x="6" y="15" width="4" height="7" rx="1.5" fill="#fff" opacity=".7" />
+        <rect x="12" y="11" width="4" height="11" rx="1.5" fill="#fff" opacity=".85" />
+        <rect x="18" y="6" width="4" height="16" rx="1.5" fill="#fff" />
+      </svg>
+      Adaptive
+    </a>`;
+  }
+
+  // The header sits beside the sidebar; the logo lives in the sidebar, or here when the sidebar is hidden.
+  function Topbar({ st, reload, locked, withNav, onToggle, calc, onCalc, theme, onTheme }) {
     async function switchExam(e) {
       await db.put('kv', { key: 'currentExam', value: e.target.value });
       go('#/');
       await reload();
     }
     return html`
-      <nav class="topnav">
-        ${!locked && html`<button class="icon-btn" onClick=${onToggle} title="Toggle menu" aria-label="Toggle menu"><${Icon} name="menu" size=${20} /></button>`}
-        <a class="brand" href="#/">
-          <svg class="brand-mark" viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
-            <rect x="2" y="15" width="6" height="11" rx="2" fill="#6900c7" />
-            <rect x="11" y="9" width="6" height="17" rx="2" fill="#3460f0" />
-            <rect x="20" y="2" width="6" height="24" rx="2" fill="#0061f2" />
-          </svg>
-          Adaptive
-        </a>
+      <nav class=${'topnav' + (withNav ? ' with-nav' : '')}>
+        <button class="icon-btn" onClick=${onToggle} title="Toggle menu" aria-label="Toggle menu"><${Icon} name="menu" size=${20} /></button>
+        <span class="topnav-brand"><${Brand} /></span>
         <div class="spacer"></div>
         <div class="calc-btns">
           ${Object.entries(CALC_MODELS).map(([id, m]) => html`
@@ -157,6 +175,9 @@
               <${Icon} name="calc" size=${17} /><span>${m.short}</span>
             </button>`)}
         </div>
+        <button class="icon-btn theme-btn" onClick=${onTheme} title=${theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'} aria-label="Toggle theme">
+          <${Icon} name=${theme === 'dark' ? 'sun' : 'moon'} size=${19} />
+        </button>
         <label class="exam-picker">
           <${Icon} name="layers" size=${16} />
           <select value=${st.examId} onChange=${switchExam} disabled=${locked} title="Exam">
@@ -169,11 +190,12 @@
   function Sidenav({ st, current, onNavigate }) {
     const item = (href, icon, label, key) => html`
       <a href=${href} class=${'side-link' + (current === key ? ' active' : '')} onClick=${onNavigate}>
-        <span class="side-icon"><${Icon} name=${icon} size=${16} /></span>${label}
+        <span class="side-icon"><${Icon} name=${icon} size=${19} /></span>${label}
       </a>`;
     const n = st.questions.length;
     return html`
       <aside class="sidenav">
+        <div class="side-brand"><${Brand} /></div>
         <div class="side-menu">
           <div class="side-heading">Core</div>
           ${item('#/', 'activity', 'Dashboard', '')}
@@ -185,9 +207,12 @@
           ${item('#/settings', 'settings', 'Settings', 'settings')}
         </div>
         <div class="side-footer">
-          <div class="side-footer-sub">Studying:</div>
-          <div class="side-footer-title">${st.exam.name}</div>
-          <div class="side-footer-sub">${n} question${n === 1 ? '' : 's'} · level ${st.profile.level.toFixed(2)}</div>
+          <span class="side-avatar">${st.exam.id.slice(0, 4)}</span>
+          <div class="side-footer-text">
+            <div class="side-footer-sub">Studying</div>
+            <div class="side-footer-title">${st.exam.name}</div>
+            <div class="side-footer-sub">${n} question${n === 1 ? '' : 's'} · level ${st.profile.level.toFixed(2)}</div>
+          </div>
         </div>
       </aside>`;
   }
@@ -215,15 +240,16 @@
     }
   }
 
-  function PageHeader({ icon, title, subtitle, aside, compact }) {
+  // Page title on the left; a breadcrumb (or a small summary pill) on the right.
+  function PageHeader({ title, subtitle, aside, compact }) {
     return html`
       <header class=${'page-header' + (compact ? ' compact' : '')}>
         <div class="page-header-inner">
           <div>
-            <h1 class="page-header-title"><span class="page-header-icon"><${Icon} name=${icon} size=${compact ? 22 : 30} /></span>${title}</h1>
+            <h1 class="page-header-title">${title}</h1>
             ${subtitle && html`<div class="page-header-subtitle">${subtitle}</div>`}
           </div>
-          ${aside}
+          ${aside || html`<nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Home</a><span class="sep">/</span><span>${title}</span></nav>`}
         </div>
       </header>`;
   }
@@ -247,6 +273,8 @@
     layers: html`<polygon points="12,3 22,8 12,13 2,8" /><polyline points="2,13 12,18 22,13" />`,
     award: html`<circle cx="12" cy="9" r="6" /><polyline points="8.5,14 7,22 12,19 17,22 15.5,14" />`,
     arrow: html`<line x1="5" y1="12" x2="19" y2="12" /><polyline points="13,6 19,12 13,18" />`,
+    moon: html`<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />`,
+    sun: html`<circle cx="12" cy="12" r="4.5" /><path d="M12 1.5v2.5M12 20v2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M1.5 12H4M20 12h2.5M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8" />`,
     calc: html`<rect x="5" y="2" width="14" height="20" rx="2" /><rect x="8" y="5" width="8" height="4" rx="1" /><line x1="9" y1="13" x2="9" y2="13.01" /><line x1="12" y1="13" x2="12" y2="13.01" /><line x1="15" y1="13" x2="15" y2="13.01" /><line x1="9" y1="17" x2="9" y2="17.01" /><line x1="12" y1="17" x2="12" y2="17.01" /><line x1="15" y1="17" x2="15" y2="17.01" />`,
   };
   function Icon({ name, size = 24 }) {
@@ -329,11 +357,11 @@
     const stat = (color, icon, label, value, href, linkText) => html`
       <div class=${'stat-card ' + color}>
         <div class="stat-body">
+          <span class="stat-icon"><${Icon} name=${icon} size=${22} /></span>
           <div>
             <div class="stat-label">${label}</div>
             <div class="stat-value">${value}</div>
           </div>
-          <span class="stat-icon"><${Icon} name=${icon} size=${42} /></span>
         </div>
         <a class="stat-footer" href=${href}>${linkText}<${Icon} name="arrow" size=${14} /></a>
       </div>`;
@@ -810,7 +838,8 @@
         <button class=${'btn' + (revealed ? ' primary' : '')} disabled=${idx === n - 1} onClick=${() => goTo(idx + 1)}>Next →</button>
         <div class="spacer"></div>
         <span class="muted small">${written ? 'Keys: ← → move' : `Keys: A–E choose · ← → move${!isExam ? ' · Enter checks' : ''}`}</span>
-        <button class="btn ghost" onClick=${discard}>Discard</button>
+        <button class="btn danger" onClick=${discard}
+          title=${`Delete this ${isExam ? 'exam' : 'quiz'} without saving it: your answers aren't recorded${isExam ? ', it doesn’t count toward your level' : ''}, and question ratings don't change. You'll be asked to confirm.`}>Discard</button>
       </div>
 
       <div class="card">
