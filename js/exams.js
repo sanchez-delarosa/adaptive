@@ -40,4 +40,28 @@ App.builtinExams = [
     ],
     references: [],
   },
+  {
+    // Weights from the SOA FAM syllabus (February 2026). Topics 1-6 are the former FAM-S, 7-10 the former FAM-L.
+    // The real exam provides "Tables for FAM" (upload the PDF in Settings) and a normal distribution calculator.
+    id: 'FAM',
+    name: 'Exam FAM — Fundamentals of Actuarial Mathematics',
+    numQuestions: 34,
+    durationMin: 210,
+    builtin: true,
+    topics: [
+      { id: 'st-coverages', name: 'Short-Term Insurance and Reinsurance Coverages', min: 5, max: 10 },
+      { id: 'sfa-models', name: 'Severity, Frequency, and Aggregate Models', min: 12.5, max: 17.5 },
+      { id: 'parametric-estimation', name: 'Parametric Estimation', min: 2.5, max: 7.5 },
+      { id: 'credibility', name: 'Introduction to Credibility', min: 2.5, max: 5 },
+      { id: 'st-pricing-reserving', name: 'Pricing and Reserving for Short-Term Coverages', min: 10, max: 15 },
+      { id: 'option-pricing', name: 'Option Pricing Fundamentals', min: 2.5, max: 7.5 },
+      { id: 'lt-coverages', name: 'Long-Term Coverages and Retirement Programs', min: 2.5, max: 5 },
+      { id: 'mortality-models', name: 'Mortality Models', min: 10, max: 15 },
+      { id: 'pv-random-variables', name: 'Present Value Random Variables (Long-Term)', min: 12.5, max: 20 },
+      { id: 'premiums-policy-values', name: 'Premium and Policy Value Calculation', min: 15, max: 22.5 },
+    ],
+    references: [
+      { id: 'normal', type: 'builtin', builtin: 'normal-table', name: 'Normal table' },
+    ],
+  },
 ];
